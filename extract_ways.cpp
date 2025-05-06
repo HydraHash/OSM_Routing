@@ -1,9 +1,10 @@
+//necessary library: libosmium, compiler g++
 //compile with g++ extract_ways.cpp -std=c++17 -I./include -I/usr/local/include -lprotobuf -lexpat -lz -lbz2 -llz4 -o osmium_filter
 //execute with ./osmium_filter INPUTFILE OUTPUTFILE.json
-#include <cstring>   // for std::strcmp
-#include <exception> // for std::exception
-#include <iostream>  // for std::cout, std::cerr
-#include <string>    // for std::string
+#include <cstring>
+#include <exception>
+#include <iostream>
+#include <string>
 #include <fstream>
 #include <osmium/io/any_input.hpp>
 #include <osmium/osm/location.hpp>
@@ -13,19 +14,10 @@
 #include <osmium/tags/tags_filter.hpp>
 
 namespace {
-void print_help() {
-    std::cout << "osmium_filter [OPTIONS] INFILE OUTFILE\n\n" \
-              << "If INFILE or OUTFILE is not given stdin/stdout is assumed.\n" \
-              << "File format is autodetected from file name suffix.\n" \
-              << "Use -f and -t options to force file format.\n" \
-              << "\nOptions:\n" \
-              << "  -h, --help                This help message\n";
+    void print_usage(const char* prgname) {
+        std::cerr << "Usage: " << prgname << " [OPTIONS] INFILE OUTFILE\n";
+    }
 }
-
-void print_usage(const char* prgname) {
-    std::cerr << "Usage: " << prgname << " [OPTIONS] INFILE OUTFILE\n";
-}
-} // anonymous namespace
 
 int main(int argc, char* argv[]) {
     if (argc < 3) {
@@ -47,10 +39,9 @@ int main(int argc, char* argv[]) {
             throw std::runtime_error("Failed to open output file");
         }
 
-        // Write the start of the JSON array
         outfile << "[\n";
 
-        // Create a filter for the tag "natural=coastline"
+        // Create a filter for "natural=coastline"
         osmium::TagsFilter filter{false};
         filter.add_rule(true, "natural", "coastline");
 
@@ -91,10 +82,7 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        // Write the end of the JSON array
         outfile << "\n]\n";
-
-        // Close the output file and reader
         outfile.close();
         reader.close();
 

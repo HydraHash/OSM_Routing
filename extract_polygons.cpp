@@ -4,104 +4,146 @@
 #include "osmium_utils.hpp"
 
 using namespace std;
+using index_type = osmium::index::map::SparseMemArray<osmium::unsigned_object_id_type, osmium::Location>;
+using location_handler_type = osmium::handler::NodeLocationsForWays<index_type>;
+
+struct WayChain {
+    deque<osmium::object_id_type> node_ids;
+    osmium::object_id_type start() const {return node_ids.front();}
+    osmium::object_id_type end() const {return node_ids.back();}
+};
+
+int empty_ways = 0;
+int closed_ways_previous = 0;
+int unclosed_ways_previous = 0;
+int closed_ways_after = 0;
+int unclosed_ways_after = 0;
 
 int main(int argc, char* argv[]) {
     
-    std::string input_file_name = argv[1];
-    std::string output_file_name = argv[2];
+    const char* input_file = argv[1];
+    const char* output_file = argv[2];
 
     try {
         // Initialize Reader
-        osmium::io::File input_file{input_file_name, "pbf"};
-        osmium::io::Reader reader{input_file};
+        osmium::io::File infile{input_file, "pbf"};
+        index_type index;
+        location_handler_type location_handler{index};
+        osmium::io::Reader reader{infile};
 
-        unordered_map<osmium::object_id_type, osmium::Location> node_map;
+        std::vector<std::vector<osmium::object_id_type>> closed_ways;
+        std::vector<WayChain> unclosed_ways;
 
-        
-        
-        // Open the output file in text mode for JSON
-        std::ofstream outfile(output_file_name);
-        if (!outfile.is_open()) {
-            throw std::runtime_error("Failed to open output file");
-        }
-
-        outfile << "[\n";
-
-        // Create a filter for "natural=coastline"
         osmium::TagsFilter filter{false};
         filter.add_rule(true, "natural", "coastline");
 
-        bool first=true;  // To handle commas between JSON objects
-        int count = 0;
-        while (osmium::memory::Buffer buffer = reader.read()) {
-            //Loop over all present nodes and store a copy of the location in the node map: nodeID(key) = Location(Value)
-            for (const auto& node : buffer.select<osmium::Node>()) {
-                if (node.location()) {
-                    node_map[node.id()] = node.location(); // ✅ Safe: copy location
+        osmium::apply(reader, location_handler, [&](const osmium::Way& way){
+            if(osmium::tags::match_any_of(way.tags(), filter)){
+                if (way.nodes().empty()){
+                    empty_ways++;
+                    return;
+                };
+
+                vector<osmium::object_id_type> node_ids;
+                for (const auto& nr : way.nodes()){
+                    if (!nr.location()) return;     //Skip if unvalid location for way
+                    node_ids.push_back(nr.ref());
+                }
+
+                if (node_ids.front() == node_ids.back()){
+                    closed_ways_previous++;
+                    closed_ways.push_back(move(node_ids));
+                } else {
+                    unclosed_ways_previous++;
+                    WayChain chain;
+                    chain.node_ids = deque<osmium::object_id_type>(node_ids.begin(), node_ids.end());
+                    unclosed_ways.push_back(move(chain));
                 }
             }
-            for (const auto& way : buffer.select<osmium::Way>()) {
-                if (osmium::tags::match_any_of(way.tags(), filter)) {
-                    if (!way.nodes().empty()) { // Ensure there are nodes in the way
-                        const osmium::NodeRef first_node_ref = way.nodes().front();
-                        const osmium::NodeRef last_node_ref = way.nodes().back();
+        });
 
-                        // Check if the first and last node have the same ID and location
-                        auto it_first = node_map.find(first_node_ref.ref());
-                        auto it_last = node_map.find(last_node_ref.ref());
+        reader.close();
 
-                        if (it_first != node_map.end() && it_last != node_map.end()) {
-                            const osmium::Location& loc_first = it_first->second;
-                            const osmium::Location& loc_last = it_last->second;
-
-                            if (first_node_ref.ref() == last_node_ref.ref() &&
-                                loc_first.lat() == loc_last.lat() &&
-                                loc_first.lon() == loc_last.lon()) {
-                                
-                                /*cout << "Way ID: " << way.id()
-                                    << " has the same first and last node with ID: "
-                                    << first_node_ref.ref() 
-                                    << ", Lat: " << loc_first.lat()
-                                    << ", Lon: " << loc_first.lon() << endl;*/
-                                    count++;
-                            }
-                        } else {
-                            cerr << "Node(s) not found for way " << way.id() << "." << endl;
-                        }
+        bool changed = true;
+        while (changed) {
+            changed = false;
+            for (size_t i = 0; i < unclosed_ways.size(); ++i) {
+                for (size_t j = i + 1; j < unclosed_ways.size(); ++j) {
+                    auto& a = unclosed_ways[i];
+                    auto& b = unclosed_ways[j];
+                    if (a.end() == b.start()) {
+                        a.node_ids.insert(a.node_ids.end(), ++b.node_ids.begin(), b.node_ids.end());
+                        unclosed_ways.erase(unclosed_ways.begin() + j);
+                        changed = true;
+                        break;
+                    } else if (a.start() == b.end()) {
+                        a.node_ids.insert(a.node_ids.begin(), b.node_ids.begin(), --b.node_ids.end());
+                        unclosed_ways.erase(unclosed_ways.begin() + j);
+                        changed = true;
+                        break;
+                    } else if (a.start() == b.start()) {
+                        std::reverse(b.node_ids.begin(), b.node_ids.end());
+                        a.node_ids.insert(a.node_ids.begin(), b.node_ids.begin(), --b.node_ids.end());
+                        unclosed_ways.erase(unclosed_ways.begin() + j);
+                        changed = true;
+                        break;
+                    } else if (a.end() == b.end()) {
+                        std::reverse(b.node_ids.begin(), b.node_ids.end());
+                        a.node_ids.insert(a.node_ids.end(), ++b.node_ids.begin(), b.node_ids.end());
+                        unclosed_ways.erase(unclosed_ways.begin() + j);
+                        changed = true;
+                        break;
                     }
-
-                    if (!first) {
-                        outfile << ",\n";
-                    }
-                    first = false;
-                    //Write the JSON object for this way
-                    outfile << "{\n";
-                    outfile << "  \"id\": " << way.id() << ",\n";
-                    outfile << "  \"nodes\": [\n";
-                    bool first_node = true;
-                    for (const auto& node_ref : way.nodes()) {
-                        if (!first_node) {
-                            outfile << ", ";
-                        }
-                        first_node = false;
-                        outfile << "{\"id\": " << node_ref.ref() << "}";
-                    }
-
-                    outfile << "\n  ]\n";
-                    outfile << "}";
                 }
+                if (changed) break;
             }
         }
-        cout << "Number of closed ways: " << count << endl;
 
-        outfile << "\n]\n";
-        outfile.close();
-        reader.close();
+        //Add merged chains if now closed
+        for (auto& chain : unclosed_ways){
+            closed_ways_after++;
+            if (chain.start() == chain.end()){
+                closed_ways_after++;
+                closed_ways.emplace_back(chain.node_ids.begin(), chain.node_ids.end());
+            } else {
+                unclosed_ways_after++;
+            }
+        }
+
+        // Output to GeoJSON
+        std::ofstream geojson_out(output_file);
+        geojson_out << "{ \"type\": \"FeatureCollection\", \"features\": [\n";
+
+        osmium::geom::GeoJSONFactory<> geojson_factory;
+        bool first = true;
+
+        for (const auto& way_nodes : closed_ways) {
+            std::string geojson = "{\"type\": \"Polygon\", \"coordinates\": [[";
+            for (size_t i = 0; i < way_nodes.size(); ++i) {
+                osmium::Location loc = index.get(way_nodes[i]);
+                geojson += "[" + std::to_string(loc.lon()) + "," + std::to_string(loc.lat()) + "]";
+                if (i != way_nodes.size() - 1) geojson += ",";
+            }
+            geojson += "]]}";
+
+            if (!first) geojson_out << ",\n";
+            first = false;
+
+            geojson_out << "{ \"type\": \"Feature\", \"geometry\": " << geojson
+                        << ", \"properties\": { \"source\": \"custom_merged\" } }";
+        }
+
+        geojson_out << "\n] }\n";
+        geojson_out.close();
+
+        std::cout << "Exported " << closed_ways.size() << " closed coastline polygons to " << output_file << "\n";
 
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;
     }
 
+    cout << "Empty ways: " << empty_ways << "\nClosed Ways previous: " << closed_ways_previous << "\nUnclosed Ways previous: "
+        << unclosed_ways_previous << "\nClosed Ways after: " << closed_ways_after << "\nUnclosed Ways after: " << unclosed_ways_after << &endl;
     return 0;
 }

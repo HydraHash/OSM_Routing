@@ -20,12 +20,12 @@ int closed_ways_after = 0;
 int unclosed_ways_after = 0;
 
 int main(int argc, char* argv[]) {
-    
+
     const char* input_file = argv[1];
     const char* output_file = argv[2];
 
     try {
-        // Initialize Reader
+        //Initialize Reader for pbf files from osmium
         osmium::io::File infile{input_file, "pbf"};
         index_type index;
         location_handler_type location_handler{index};
@@ -37,6 +37,7 @@ int main(int argc, char* argv[]) {
         osmium::TagsFilter filter{false};
         filter.add_rule(true, "natural", "coastline");
 
+        //Filter for ways with the coastline=natural tag
         osmium::apply(reader, location_handler, [&](const osmium::Way& way){
             if(osmium::tags::match_any_of(way.tags(), filter)){
                 if (way.nodes().empty()){
@@ -46,7 +47,7 @@ int main(int argc, char* argv[]) {
 
                 vector<osmium::object_id_type> node_ids;
                 for (const auto& nr : way.nodes()){
-                    if (!nr.location()) return;     //Skip if unvalid location for way
+                    if (!nr.location()) return;
                     node_ids.push_back(nr.ref());
                 }
 
@@ -64,45 +65,86 @@ int main(int argc, char* argv[]) {
 
         reader.close();
 
+        //Hash Maps to access ways faster
+        unordered_map<osmium::object_id_type, size_t> head_map;
+        unordered_map<osmium::object_id_type, size_t> tail_map;
+
+        for (size_t i = 0; i < unclosed_ways.size(); ++i) {
+            head_map[unclosed_ways[i].start()] = i;
+            tail_map[unclosed_ways[i].end()] = i;
+        }
+
+        //Loops through the unclosed ways to find identical nodes and merge the ways to polygons
         bool changed = true;
         while (changed) {
             changed = false;
             for (size_t i = 0; i < unclosed_ways.size(); ++i) {
-                for (size_t j = i + 1; j < unclosed_ways.size(); ++j) {
-                    auto& a = unclosed_ways[i];
+                if (unclosed_ways[i].node_ids.empty()) continue;
+                auto& a = unclosed_ways[i];
+
+                auto it = head_map.find(a.end());
+                if (it != head_map.end() && it->second != i) {
+                    size_t j = it->second;
                     auto& b = unclosed_ways[j];
-                    if (a.end() == b.start()) {
-                        a.node_ids.insert(a.node_ids.end(), ++b.node_ids.begin(), b.node_ids.end());
-                        unclosed_ways.erase(unclosed_ways.begin() + j);
-                        changed = true;
-                        break;
-                    } else if (a.start() == b.end()) {
-                        a.node_ids.insert(a.node_ids.begin(), b.node_ids.begin(), --b.node_ids.end());
-                        unclosed_ways.erase(unclosed_ways.begin() + j);
-                        changed = true;
-                        break;
-                    } else if (a.start() == b.start()) {
-                        std::reverse(b.node_ids.begin(), b.node_ids.end());
-                        a.node_ids.insert(a.node_ids.begin(), b.node_ids.begin(), --b.node_ids.end());
-                        unclosed_ways.erase(unclosed_ways.begin() + j);
-                        changed = true;
-                        break;
-                    } else if (a.end() == b.end()) {
-                        std::reverse(b.node_ids.begin(), b.node_ids.end());
-                        a.node_ids.insert(a.node_ids.end(), ++b.node_ids.begin(), b.node_ids.end());
-                        unclosed_ways.erase(unclosed_ways.begin() + j);
-                        changed = true;
-                        break;
-                    }
+                    a.node_ids.insert(a.node_ids.end(), ++b.node_ids.begin(), b.node_ids.end());
+                    head_map[a.start()] = i;
+                    tail_map[a.end()] = i;
+                    head_map.erase(b.start());
+                    tail_map.erase(b.end());
+                    b.node_ids.clear();
+                    changed = true;
+                    break;
                 }
-                if (changed) break;
+
+                it = tail_map.find(a.start());
+                if (it != tail_map.end() && it->second != i) {
+                    size_t j = it->second;
+                    auto& b = unclosed_ways[j];
+                    a.node_ids.insert(a.node_ids.begin(), b.node_ids.begin(), --b.node_ids.end());
+                    head_map[a.start()] = i;
+                    tail_map[a.end()] = i;
+                    head_map.erase(b.start());
+                    tail_map.erase(b.end());
+                    b.node_ids.clear();
+                    changed = true;
+                    break;
+                }
+
+                it = head_map.find(a.start());
+                if (it != head_map.end() && it->second != i) {
+                    size_t j = it->second;
+                    auto& b = unclosed_ways[j];
+                    std::reverse(b.node_ids.begin(), b.node_ids.end());
+                    a.node_ids.insert(a.node_ids.begin(), b.node_ids.begin(), --b.node_ids.end());
+                    head_map[a.start()] = i;
+                    tail_map[a.end()] = i;
+                    head_map.erase(b.start());
+                    tail_map.erase(b.end());
+                    b.node_ids.clear();
+                    changed = true;
+                    break;
+                }
+
+                it = tail_map.find(a.end());
+                if (it != tail_map.end() && it->second != i) {
+                    size_t j = it->second;
+                    auto& b = unclosed_ways[j];
+                    std::reverse(b.node_ids.begin(), b.node_ids.end());
+                    a.node_ids.insert(a.node_ids.end(), ++b.node_ids.begin(), b.node_ids.end());
+                    head_map[a.start()] = i;
+                    tail_map[a.end()] = i;
+                    head_map.erase(b.start());
+                    tail_map.erase(b.end());
+                    b.node_ids.clear();
+                    changed = true;
+                    break;
+                }
             }
         }
 
-        //Add merged chains if now closed
-        for (auto& chain : unclosed_ways){
-            closed_ways_after++;
-            if (chain.start() == chain.end()){
+        for (auto& chain : unclosed_ways) {
+            if (chain.node_ids.empty()) continue;
+            if (chain.start() == chain.end()) {
                 closed_ways_after++;
                 closed_ways.emplace_back(chain.node_ids.begin(), chain.node_ids.end());
             } else {
@@ -110,7 +152,7 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        // Output to GeoJSON
+        //Generate Output in GeoJSON Format
         std::ofstream geojson_out(output_file);
         geojson_out << "{ \"type\": \"FeatureCollection\", \"features\": [\n";
 
@@ -144,6 +186,6 @@ int main(int argc, char* argv[]) {
     }
 
     cout << "Empty ways: " << empty_ways << "\nClosed Ways previous: " << closed_ways_previous << "\nUnclosed Ways previous: "
-        << unclosed_ways_previous << "\nClosed Ways after: " << closed_ways_after << "\nUnclosed Ways after: " << unclosed_ways_after << &endl;
+        << unclosed_ways_previous << "\nClosed Ways after: " << closed_ways_after << "\nUnclosed Ways after: " << unclosed_ways_after << endl;
     return 0;
 }

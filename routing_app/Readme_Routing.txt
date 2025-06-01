@@ -1,0 +1,2 @@
+How to compile dijkstra: g++ dijkstra.cpp -O3 -o dijkstra
+How to compile Polygon Extraction: g++ extract_polygons.cpp -std=c++17 -O3 -march=native -flto -I./include -I/usr/local/include -lprotobuf -lexpat -lz -lbz2 -llz4 -o osmium_poly_fast_hashbased

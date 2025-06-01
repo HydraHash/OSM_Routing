@@ -8,6 +8,7 @@
 #include <utility>
 #include <iterator>
 #include <algorithm>
+#include "crow/app.h"
 
 using namespace std;
 
@@ -26,6 +27,7 @@ struct Edge {
 int num_nodes = 0;
 int num_edges = 0;
 
+//Sequentally goes through the FMI File Lines and extracts all information
 pair<vector<Node>, vector<Edge>> parseFMIFile(const string& filePath){
     ifstream file(filePath);
     if (!file.is_open()){
@@ -50,7 +52,7 @@ pair<vector<Node>, vector<Edge>> parseFMIFile(const string& filePath){
     }
 
 
-    // Read nodes
+    // Read nodes based on given number
     int nodes_read = 0;
     while (nodes_read < num_nodes && getline(file, line)) {
         if (line.empty() || line[0] == '#') continue;
@@ -61,7 +63,7 @@ pair<vector<Node>, vector<Edge>> parseFMIFile(const string& filePath){
         nodes_read++;
     }
 
-    // Read edges
+    // Read edges based on given number
     int edges_read = 0;
     while (edges_read < num_edges && getline(file, line)) {
         if (line.empty() || line[0] == '#') continue;
@@ -75,8 +77,8 @@ pair<vector<Node>, vector<Edge>> parseFMIFile(const string& filePath){
     return {nodes, edges};
 };
 
-bool dijkstra_early_exit(int source, int target, const vector<vector<pair<int, double>>>& adjList,
-                            vector<double>& distances, vector<int>& previous) {
+//Dijkstra logic with priority_queue
+bool dijkstra_early_exit(int source, int target, const vector<vector<pair<int, double>>>& adjList, vector<double>& distances, vector<int>& previous) {
     int n = adjList.size();
     distances.assign(n, numeric_limits<double>::infinity());
     previous.assign(n, -1);
@@ -90,7 +92,7 @@ bool dijkstra_early_exit(int source, int target, const vector<vector<pair<int, d
         auto [dist_u, u] = pq.top();
         pq.pop();
 
-        //Stop when the shortest path to target is finalized
+        //Stops when the shortest path to target is found
         if (u == target) return true;
 
         if (dist_u > distances[u]) continue;
@@ -107,6 +109,7 @@ bool dijkstra_early_exit(int source, int target, const vector<vector<pair<int, d
     return false;
 }
 
+//Stores all nodes which are along the shortest path
 vector<int> reconstruct_path(int source, int target, const vector<int>& previous){
     vector<int> path;
     for (int at = target; at != -1; at = previous[at]){
@@ -136,7 +139,6 @@ int main(int argc, char* argv[]){
     vector<double> distances;
     vector<int> previous;
 
-    //Build adjacency list
     vector<vector<pair<int, double>>> adjList(num_nodes + 1);
     for (const auto& e: edges){
         adjList[e.source_id].emplace_back(e.target_id, e.distance);

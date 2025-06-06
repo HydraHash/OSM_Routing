@@ -7,8 +7,10 @@
 #include <chrono>
 #include <vector>
 #include <array>
-
+#include <queue>
 #include "nlohmann/json.hpp"
+
+using namespace std;
 
 using json = nlohmann::json;
 
@@ -25,7 +27,7 @@ class QuadTreeNode {
     public:
         bool isLeaf;
         int depth;
-        std::vector<Point> points;
+        vector<Point> points;
         QuadTreeNode* topLeft;
         QuadTreeNode* topRight;
         QuadTreeNode* bottomLeft;
@@ -37,7 +39,7 @@ class QuadTreeNode {
 
     private:
         // Rectangle bounds (minX, maxX, minY, maxY)
-        std::array<double, 4> bounds;
+        array<double, 4> bounds;
 
         bool containsPoint(const Point& point) const {
             return point.x >= bounds[0] && point.x <= bounds[1] &&
@@ -89,7 +91,7 @@ class QuadTreeNode {
                 subdivide();
 
                 //Re-insert points into appropriate children
-                std::vector<Point> oldPoints = std::move(points);
+                vector<Point> oldPoints = move(points);
                 points.clear();
 
                 for (const Point& p : oldPoints){
@@ -102,13 +104,13 @@ class QuadTreeNode {
     public:
         void insert(const Point& point) {
             if (!containsPoint(point)) {
-                std::cerr << "Point is outside the quadtree bounds: " << "x = " << point.x << ", y = " << point.y << std::endl;
+                cerr << "Point is outside the quadtree bounds: " << "x = " << point.x << ", y = " << point.y << endl;
                 return;
             }
             insertPoint(point);
         }
 
-        void collectLeaves(std::vector<QuadTreeNode*>& leaves) {
+        void collectLeaves(vector<QuadTreeNode*>& leaves) {
             if (isLeaf){
                 leaves.push_back(this);
             } else {
@@ -129,7 +131,7 @@ class QuadTree {
             root->insert(point);
         }
 
-        void collectLeaves(std::vector<QuadTreeNode*>& leaves) const{
+        void collectLeaves(vector<QuadTreeNode*>& leaves) const{
             if (root) root->collectLeaves(leaves);
         }
 
@@ -141,10 +143,24 @@ double degreesToRadians(double degrees) {
     return degrees * (M_PI / 180.0);
 }
 
+double haversineDistance(const Point& a, const Point& b) {
+    const double R = 6371000.0; // Earth radius in meters
+
+    double dlat = b.y - a.y;
+    double dlon = b.x - a.x;
+    double sinDlat = sin(dlat / 2.0);
+    double sinDlon = sin(dlon / 2.0);
+
+    double aa = sinDlat * sinDlat + cos(a.y) * cos(b.y) * sinDlon * sinDlon;
+    double c = 2 * atan2(sqrt(aa), sqrt(1 - aa));
+
+    return R * c;
+}
+
 
 int main() {
     // Start timing
-    auto start = std::chrono::high_resolution_clock::now();
+    auto start = chrono::high_resolution_clock::now();
 
     const double minX = degreesToRadians(-180.0);
     const double maxX = degreesToRadians(180.0);
@@ -153,9 +169,9 @@ int main() {
 
     QuadTree qtree(minX, maxX, minY, maxY);
 
-    std::ifstream input("/home/patrick/Downloads/water_points.geojson");
+    ifstream input("/home/patrick/Downloads/water_points.geojson");
     if (!input.is_open()) {
-        std::cerr << "Error opening file!" << std::endl;
+        cerr << "Error opening file!" << endl;
         return -1;
     }
 
@@ -163,16 +179,16 @@ int main() {
     try {
         jsonData = json::parse(input);
     } catch (json::parse_error& e) {
-        std::cerr << "JSON parse error: " << e.what() << std::endl;
+        cerr << "JSON parse error: " << e.what() << endl;
         return -1;
     }
 
     if (jsonData["type"] != "FeatureCollection") {
-        std::cerr << "The JSON is not a FeatureCollection!" << std::endl;
+        cerr << "The JSON is not a FeatureCollection!" << endl;
         return -1;
     }
 
-    std::unordered_map<std::string, Point> pointMap;
+    unordered_map<string, Point> pointMap;
 
     for (const auto& feature : jsonData["features"]) {
         if (feature["type"] == "Feature" && feature["geometry"]["type"] == "Point") {
@@ -185,9 +201,9 @@ int main() {
             Point point = {x_rad, y_rad};
 
             // Optionally, create a unique key for each point (e.g., based on coordinates)
-            std::stringstream ss;
+            stringstream ss;
             ss << x_rad << "," << y_rad;
-            std::string key = ss.str();
+            string key = ss.str();
 
             pointMap[key] = point;
         }
@@ -196,19 +212,48 @@ int main() {
     input.close();
 
     for (const auto& pair : pointMap) {
-        const std::string& key = pair.first;
+        const string& key = pair.first;
         const Point& point = pair.second;
         qtree.insert(point);
     }
 
-    std::vector<QuadTreeNode*> leaves;
+    vector<QuadTreeNode*> leaves;
     qtree.collectLeaves(leaves);
 
-    // Stop timing
-    auto stop = std::chrono::high_resolution_clock::now();
-    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(stop - start);
+    //Graph data structure for graph construction
+    unordered_map<string, vector<string>> graph;
 
-    std::cout << "Execution time: " << duration.count() << " microseconds" << std::endl;
+    // Unique ID generator based on coordinates
+    auto getId = [](const Point& p) {
+        ostringstream ss;
+        ss << p.x << "," << p.y;
+        return ss.str();
+    };
+
+    for (QuadTreeNode* leaf : leaves) {
+        for (const Point& point : leaf->points) {
+            string pointId = getId(point);
+
+            // Priority queue for the 4 nearest neighbors
+            priority_queue<pair<double, string>> maxHeap; // (distance, id)
+
+            // TODO: Search neighbors in this leaf
+
+            // TODO: expand to adjacent leaves if maxHeap.size() < 4 for better precision if a point is near the edge of a leaf, its 4 nearest neighbors might be in adjacent leaves -> need to be considered in this case
+
+            // TODO: Add edges (bidirectional)
+
+            // TODO: Store graph in adjacency array representation (didnt research on that, maybe already at creation?)
+
+            // TODO: Output in FMI File Format (therefore unordered map would be faster i guess)
+        }
+    }
+
+    // Stop timing
+    auto stop = chrono::high_resolution_clock::now();
+    auto duration = chrono::duration_cast<chrono::microseconds>(stop - start);
+
+    cout << "Execution time: " << duration.count() << " microseconds" << endl;
 
     return 0;
 }

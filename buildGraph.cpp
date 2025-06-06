@@ -107,11 +107,18 @@ class QuadTreeNode {
             }
             insertPoint(point);
         }
-    };
 
-double degreesToRadians(double degrees) {
-    return degrees * (M_PI / 180.0);
-}
+        void collectLeaves(std::vector<QuadTreeNode*>& leaves) {
+            if (isLeaf){
+                leaves.push_back(this);
+            } else {
+                if (topLeft) topLeft->collectLeaves(leaves);
+                if (topRight) topRight->collectLeaves(leaves);
+                if (bottomLeft) bottomLeft->collectLeaves(leaves);
+                if (bottomRight) bottomRight->collectLeaves(leaves);
+            }
+        }
+    };
 
 class QuadTree {
     public:
@@ -122,9 +129,17 @@ class QuadTree {
             root->insert(point);
         }
 
+        void collectLeaves(std::vector<QuadTreeNode*>& leaves) const{
+            if (root) root->collectLeaves(leaves);
+        }
+
     private:
         QuadTreeNode* root;
 };
+
+double degreesToRadians(double degrees) {
+    return degrees * (M_PI / 180.0);
+}
 
 
 int main() {
@@ -185,6 +200,9 @@ int main() {
         const Point& point = pair.second;
         qtree.insert(point);
     }
+
+    std::vector<QuadTreeNode*> leaves;
+    qtree.collectLeaves(leaves);
 
     // Stop timing
     auto stop = std::chrono::high_resolution_clock::now();

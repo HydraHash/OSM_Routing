@@ -8,7 +8,8 @@
 #include <utility>
 #include <iterator>
 #include <algorithm>
-#include "crow/app.h"
+#include <chrono>
+//#include "crow/app.h"
 
 using namespace std;
 
@@ -84,6 +85,7 @@ bool dijkstra_early_exit(int source, int target, const vector<vector<pair<int, d
     previous.assign(n, -1);
 
     priority_queue<pair<double, int>, vector<pair<double, int>>, greater<>> pq;
+    vector<bool> visited(n, false);
 
     distances[source] = 0.0;
     pq.emplace(0.0, source);
@@ -92,10 +94,10 @@ bool dijkstra_early_exit(int source, int target, const vector<vector<pair<int, d
         auto [dist_u, u] = pq.top();
         pq.pop();
 
+        if (visited[u]) continue;
+
         //Stops when the shortest path to target is found
         if (u == target) return true;
-
-        if (dist_u > distances[u]) continue;
 
         for (const auto& [v, weight] : adjList[u]){
             double newDist = distances[u] + weight;
@@ -123,6 +125,9 @@ vector<int> reconstruct_path(int source, int target, const vector<int>& previous
 }
 
 int main(int argc, char* argv[]){
+    // Start timing
+    auto start = chrono::high_resolution_clock::now();
+
     if (argc != 4){
         cerr << "Wrong Usage! Necessary: " << argv[0] << " <input_file> <source_node_id> <target_node_id>" << endl;
         return 1;
@@ -139,7 +144,11 @@ int main(int argc, char* argv[]){
     vector<double> distances;
     vector<int> previous;
 
-    vector<vector<pair<int, double>>> adjList(num_nodes + 1);
+    int max_id = 0;
+    for (const auto& n : nodes) max_id = max(max_id, n.id);
+
+    vector<vector<pair<int, double>>> adjList(max_id + 1);
+    
     for (const auto& e: edges){
         adjList[e.source_id].emplace_back(e.target_id, e.distance);
         adjList[e.target_id].emplace_back(e.source_id, e.distance);
@@ -149,15 +158,21 @@ int main(int argc, char* argv[]){
 
     if (found) {
         cout << "Shortest distance from " << source << " to " << target << ": " << distances[target] << endl;
-        auto path = reconstruct_path(source, target, previous);
+        /*auto path = reconstruct_path(source, target, previous);
         cout << "Path: ";
         for (int node : path) {
             cout << node << " ";
         }
-        cout << endl;
+        cout << endl;*/
     } else {
         cout << "No path from " << source << " to " << target << " exists." << endl;
     }
+
+    // Stop timing
+    auto stop = chrono::high_resolution_clock::now();
+    auto duration = chrono::duration_cast<chrono::milliseconds>(stop - start);
+
+    cout << "Execution time: " << duration.count() << " microseconds" << endl;
 
     return 0;
 }

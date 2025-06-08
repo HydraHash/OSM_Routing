@@ -7,66 +7,75 @@
 #include "routing.hpp"
 #include "crow.h"
 #include <fstream>
+#include <sstream>
+#include <vector>
+#include <unordered_map>
+#include <queue>
+#include <limits>
+#include <algorithm>
 
 using namespace std;
 
-vector<Edge> edges;
 unordered_map<int, Node> nodeMap;
 vector<vector<pair<int, double>>> adjList;
 
-pair<vector<Node>, vector<Edge>> parseFMIFile(const string& filePath) {
+// Optimized parser — directly using your latest version
+pair<unordered_map<int, Node>, vector<vector<pair<int, double>>>> parseFMIFile(const string& filePath) {
     ifstream file(filePath);
     if (!file.is_open()) {
-        cerr << "Failed to open file: " << filePath << endl;
+        cerr << "Failed to open File: " << filePath << endl;
         return {{}, {}};
     }
 
-    vector<Node> nodes;
-    vector<Edge> edges;
+    unordered_map<int, Node> nodeMap;
+    vector<vector<pair<int, double>>> adjList;
     string line;
     int num_nodes = 0, num_edges = 0;
 
     while (getline(file, line)) {
-        if (!line.empty() && line[0] != '#') {
-            num_nodes = stoi(line);
-            break;
-        }
+        if (line.empty() || line[0] == '#') continue;
+        num_nodes = stoi(line);
+        break;
     }
 
     while (getline(file, line)) {
-        if (!line.empty() && line[0] != '#') {
-            num_edges = stoi(line);
-            break;
-        }
+        if (line.empty() || line[0] == '#') continue;
+        num_edges = stoi(line);
+        break;
     }
 
-    int read_nodes = 0;
-    while (read_nodes < num_nodes && getline(file, line)) {
+    adjList.resize(num_nodes + 1);
+
+    int nodes_read = 0;
+    while (nodes_read < num_nodes && getline(file, line)) {
         if (line.empty() || line[0] == '#') continue;
         istringstream iss(line);
         Node n;
         iss >> n.id >> n.latitude >> n.longitude;
-        nodes.push_back(n);
-        read_nodes++;
+        nodeMap[n.id] = n;
+        nodes_read++;
     }
 
-    int read_edges = 0;
-    while (read_edges < num_edges && getline(file, line)) {
+    int edges_read = 0;
+    while (edges_read < num_edges && getline(file, line)) {
         if (line.empty() || line[0] == '#') continue;
         istringstream iss(line);
-        Edge e;
-        iss >> e.source_id >> e.target_id >> e.distance;
-        edges.push_back(e);
-        read_edges++;
+        int source_id, target_id;
+        double distance;
+        iss >> source_id >> target_id >> distance;
+        adjList[source_id].emplace_back(target_id, distance);
+        edges_read++;
     }
 
-    return {nodes, edges};
+    file.close();
+    return {nodeMap, adjList};
 }
 
 bool dijkstra_early_exit(int source, int target, const vector<vector<pair<int, double>>>& adjList, vector<double>& distances, vector<int>& previous) {
     int n = adjList.size();
     distances.assign(n, numeric_limits<double>::infinity());
     previous.assign(n, -1);
+
     priority_queue<pair<double, int>, vector<pair<double, int>>, greater<>> pq;
 
     distances[source] = 0.0;
@@ -75,7 +84,9 @@ bool dijkstra_early_exit(int source, int target, const vector<vector<pair<int, d
     while (!pq.empty()) {
         auto [dist_u, u] = pq.top();
         pq.pop();
+
         if (u == target) return true;
+
         if (dist_u > distances[u]) continue;
 
         for (const auto& [v, weight] : adjList[u]) {
@@ -106,21 +117,14 @@ int main(int argc, char* argv[]) {
     }
 
     string fmi_file = argv[1];
-    auto [nodes, edge_data] = parseFMIFile(fmi_file);
-    edges = edge_data;
-
-    // Build lookup and adjacency list
-    int max_id = 0;
-    for (const auto& n : nodes) {
-        nodeMap[n.id] = n;
-        max_id = max(max_id, n.id);
+    auto [parsedNodeMap, parsedAdjList] = parseFMIFile(fmi_file);
+    if (parsedNodeMap.empty() || parsedAdjList.empty()) {
+        cerr << "Error reading graph data from file: No Nodes or Edges found." << endl;
+        return 1;
     }
 
-    adjList.resize(max_id + 1);
-    for (const auto& e : edges) {
-        adjList[e.source_id].emplace_back(e.target_id, e.distance);
-        adjList[e.target_id].emplace_back(e.source_id, e.distance);
-    }
+    nodeMap = move(parsedNodeMap);
+    adjList = move(parsedAdjList);
 
     crow::SimpleApp app;
 
@@ -159,7 +163,9 @@ int main(int argc, char* argv[]) {
         vector<double> distances;
         vector<int> previous;
 
-        if (!dijkstra_early_exit(source, target, adjList, distances, previous)) {
+        bool found = dijkstra_early_exit(source, target, adjList, distances, previous);
+
+        if (!found) {
             result["found"] = false;
             return crow::response{result};
         }

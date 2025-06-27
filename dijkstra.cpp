@@ -10,9 +10,9 @@
 #include <algorithm>
 #include <chrono>
 #include <unordered_map>
-//#include "crow/app.h"
 
 using namespace std;
+using Graph = vector<vector<pair<int, double>>>;
 
 struct Node {
     int id;
@@ -29,7 +29,6 @@ struct Edge {
 int num_nodes = 0;
 int num_edges = 0;
 
-//Sequentally goes through the FMI File Lines and extracts all information
 pair<unordered_map<int, Node>, vector<vector<pair<int, double>>>> parseFMIFile(const string& filePath){
     ifstream file(filePath);
     if (!file.is_open()){
@@ -55,7 +54,6 @@ pair<unordered_map<int, Node>, vector<vector<pair<int, double>>>> parseFMIFile(c
 
     adjList.resize(num_nodes + 1); // assuming node IDs are 0..num_nodes-1 or 1..num_nodes
 
-    // Read nodes based on given number
     int nodes_read = 0;
     while (nodes_read < num_nodes && getline(file, line)) {
         if (line.empty() || line[0] == '#') continue;
@@ -66,7 +64,6 @@ pair<unordered_map<int, Node>, vector<vector<pair<int, double>>>> parseFMIFile(c
         nodes_read++;
     }
 
-    // Read edges based on given number
     int edges_read = 0;
     while (edges_read < num_edges && getline(file, line)) {
         if (line.empty() || line[0] == '#') continue;
@@ -83,7 +80,6 @@ pair<unordered_map<int, Node>, vector<vector<pair<int, double>>>> parseFMIFile(c
     return {nodeMap, adjList};
 }
 
-//Dijkstra logic with priority_queue
 bool dijkstra_early_exit(int source, int target, const vector<vector<pair<int, double>>>& adjList, vector<double>& distances, vector<int>& previous) {
     int n = adjList.size();
     distances.assign(n, numeric_limits<double>::infinity());
@@ -115,7 +111,6 @@ bool dijkstra_early_exit(int source, int target, const vector<vector<pair<int, d
     return false;
 }
 
-//Stores all nodes which are along the shortest path
 vector<int> reconstruct_path(int source, int target, const vector<int>& previous){
     vector<int> path;
     for (int at = target; at != -1; at = previous[at]){

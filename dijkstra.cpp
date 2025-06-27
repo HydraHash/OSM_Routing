@@ -80,6 +80,31 @@ pair<unordered_map<int, Node>, vector<vector<pair<int, double>>>> parseFMIFile(c
     return {nodeMap, adjList};
 }
 
+vector<pair<int, int>> read_tuples_from_file(const string& filename) {
+    ifstream file(filename);
+    if (!file.is_open()) {
+        cerr << "Error: Could not open file '" << filename << "'." << endl;
+        return {};
+    }
+
+    vector<pair<int, int>> result;
+    string line;
+    int source, target;
+    char comma;
+
+    while (getline(file, line)) {
+        istringstream iss(line);
+        if (iss >> source >> comma >> target && comma == ',') {
+            result.emplace_back(source, target);
+        } else {
+            cerr << "Warning: Invalid line format in file: " << line << endl;
+        }
+    }
+
+    file.close();
+    return result;
+}
+
 bool dijkstra_early_exit(int source, int target, const vector<vector<pair<int, double>>>& adjList, vector<double>& distances, vector<int>& previous) {
     int n = adjList.size();
     distances.assign(n, numeric_limits<double>::infinity());
@@ -123,24 +148,52 @@ vector<int> reconstruct_path(int source, int target, const vector<int>& previous
     return {};
 }
 
+
+
+
 int main(int argc, char* argv[]){
-    if (argc != 4){
+    if (argc != 2){
         cerr << "Wrong Usage! Necessary: " << argv[0] << " <input_file> <source_node_id> <target_node_id>" << endl;
         return 1;
     }
     string filePath = argv[1];
-    int source = stoi(argv[2]);
-    int target = stoi(argv[3]);
+    //int source = stoi(argv[2]);
+    //int target = stoi(argv[3]);
 
     auto [nodeMap, adjList] = parseFMIFile(filePath);
     if (nodeMap.empty() || adjList.empty()){
         cerr << "Error reading graph data from file: No Nodes or Edges found." << endl;
     }
 
+    vector<pair<int, int>> tuples = read_tuples_from_file("tuples_4m.txt");
+
     vector<double> distances;
     vector<int> previous;
+    chrono::milliseconds total_duration(0);
+    int number = 0;
 
-    // Start timing
+    cout << "Starting to compute dijkstras..." << endl;
+    for (const auto& [source, target] : tuples){
+        if (number % 10 == 0){
+            cout << "Number of already computed dijkstras: " << number << endl;
+        }
+        auto start = chrono::high_resolution_clock::now();
+        bool found = dijkstra_early_exit(source, target, adjList, distances, previous);
+        auto stop = chrono::high_resolution_clock::now();
+        auto duration = chrono::duration_cast<chrono::milliseconds>(stop - start);
+
+        if (found == false){
+            cout << "Route between source node " << source << " and target node " << target << " has not been found!" << endl;
+        }
+        else {
+            total_duration += duration;
+            number++;
+        }
+        distances.clear();
+        previous.clear();
+    }
+
+    /*// Start timing
     auto start = chrono::high_resolution_clock::now();
 
     bool found = dijkstra_early_exit(source, target, adjList, distances, previous);
@@ -159,9 +212,9 @@ int main(int argc, char* argv[]){
         cout << endl;
     } else {
         cout << "No path from " << source << " to " << target << " exists." << endl;
-    }
+    }*/
 
-    cout << "Execution time: " << duration.count() << " milliseconds" << endl;
+    cout << "Execution time: " << (total_duration/1000).count() << " milliseconds" << endl;
 
     return 0;
 }

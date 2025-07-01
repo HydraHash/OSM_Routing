@@ -169,14 +169,76 @@ CentralityResult approximateBetweennessCentrality(const Graph& graph, int num_sa
     return result;
 }
 
+void computeExactBetweennessForNodes(const Graph& graph, const string& inputFile, const string& outputFile, int topK) {
+    int n = graph.size();
+    vector<int> targetNodes;
+    ifstream in(inputFile);
+    if (!in.is_open()) {
+        cerr << "Failed to open input file: " << inputFile << endl;
+        return;
+    }
+
+    int id;
+    while (in >> id) {
+        targetNodes.push_back(id);
+    }
+    in.close();
+
+    vector<double> centrality(n, 0.0);
+
+    #pragma omp parallel for schedule(dynamic)
+    for (int i = 0; i < targetNodes.size(); ++i) {
+        int source = targetNodes[i];
+        vector<double> dist;
+        vector<int> path_count;
+        vector<vector<int>> preds;
+        vector<double> delta(n, 0.0);
+
+        dijkstraWithPathCount(graph, source, dist, path_count, preds);
+        accumulateDependencies(preds, path_count, dist, source, delta);
+
+        #pragma omp critical
+        {
+            for (int v = 0; v < n; ++v) {
+                if (v != source)
+                    centrality[v] += delta[v];
+            }
+            cout << "Finished exact betweenness from node " << source << " (" << i + 1 << "/" << targetNodes.size() << ")" << endl;
+        }
+    }
+
+    // Output top-K nodes by exact betweenness
+    vector<pair<int, double>> ranked;
+    for (int i = 0; i < n; ++i) {
+        if (centrality[i] > 0.0) ranked.emplace_back(i, centrality[i]);
+    }
+    sort(ranked.begin(), ranked.end(), [](auto& a, auto& b) { return a.second > b.second; });
+
+    ofstream out(outputFile);
+    if (!out.is_open()) {
+        cerr << "Failed to open output file: " << outputFile << endl;
+        return;
+    }
+
+    for (int i = 0; i < topK && i < ranked.size(); ++i) {
+        out << ranked[i].first << "\n";
+    }
+    out.close();
+
+    cout << "Top " << topK << " nodes by exact betweenness written to '" << outputFile << "'." << endl;
+}
+
+
 int main(int argc, char* argv[]) {
-    if (argc < 2) {
-        cerr << "Usage: " << argv[0] << " <graph_file>" << endl;
+    if (argc < 5) {
+        cerr << "Usage: " << argv[0] << " <graph_file>" << "  num_samples" << "  num_approximation " << "  num_betweenness " << endl;
         return 1;
     }
 
     auto [nodeMap, graph] = parseFMIFile(argv[1]);
-    int num_samples = 1024; // Adjust as needed
+    int num_samples = stoi(argv[2]);
+    int num_apporox = stoi(argv[3]);
+    int num_betweenness = stoi(argv[4]);
 
     auto start = chrono::high_resolution_clock::now();
     auto result = approximateBetweennessCentrality(graph, num_samples);
@@ -193,12 +255,13 @@ int main(int argc, char* argv[]) {
     if (!outFile.is_open()) {
         cerr << "Failed to open output file for writing transit nodes." << endl;
     } else {
-        for (int i = 0; i < 10 && i < ranked.size(); ++i){
+        for (int i = 0; i < 10000 && i < ranked.size(); ++i){
             outFile << ranked[i].first << "\n";
         }
         outFile.close();
         cout << "Transit nodes written to 'transit_nodes.txt'.\n";
     }
+    computeExactBetweennessForNodes(graph, "transit_nodes.txt", "final_transit_nodes.txt", 1024);
 
     return 0;
 }

@@ -23,9 +23,18 @@ struct Node {
     double longitude;
 };
 
+struct hash_pair{
+    size_t operator()(const pair<int, int>& p) const {
+        auto h1 = hash<int>{}(p.first);
+        auto h2 = hash<int>{}(p.second);
+        return h1 ^ (h2 << 1); // or use boost::hash_combine
+    }
+};
+
 int num_nodes = 0;
 int num_edges = 0;
 mutex io_mutex;
+unordered_map<pair<int, int>, vector<int>, hash_pair> transitGrid;
 
 pair<unordered_map<int, Node>, Graph> parseFMIFile(const string& filePath) {
     ifstream file(filePath);
@@ -91,6 +100,27 @@ vector<int> loadTransitNodes(const string& filename) {
     return transit_nodes;
 }
 
+pair<int, int> getCell(double lat, double lon, double cellSize = 1.0){
+    int latIdx = static_cast<int>(lat/cellSize);
+    int lonIdx = static_cast<int>(lon/cellSize);
+    return {latIdx, lonIdx};
+}
+
+vector<int> getNearbyTransits(double lat, double lon, int radiusCells = 1){
+    vector<int> nearby;
+    auto [latIdx, lonIdx] = getCell(lat, lon);
+
+    for (int dLat = -radiusCells; dLat <= radiusCells; ++dLat){
+        for (int dLon = -radiusCells; dLon <= radiusCells; ++dLon){
+            pair<int, int> cell = {latIdx + dLat, lonIdx + dLon};
+            if (transitGrid.count(cell)){
+                nearby.insert(nearby.end(), transitGrid[cell].begin(), transitGrid[cell].end());
+            }
+        }
+    }
+    return nearby;
+}
+
 vector<double> bidirectionalDijkstra(const Graph& graph, const Graph& reverseGraph, int source, const vector<int>& targets) {
     int n = graph.size();
     vector<double> dist_fwd(n, numeric_limits<double>::infinity());
@@ -153,37 +183,51 @@ vector<double> bidirectionalDijkstra(const Graph& graph, const Graph& reverseGra
     return results;
 }
 
-unordered_map<int, vector<pair<int, double>>> computeAccessNodes(const Graph& graph,
-    const Graph& reverseGraph,
-    const vector<int>& transit_nodes, int k) {
+vector<pair<int, double>> unidirectionalDijkstra(const Graph& graph, int source, const unordered_set<int>& targetSet, int k) {
+    int n = graph.size();
+    vector<double> dist(n, numeric_limits<double>::infinity());
+    dist[source] = 0.0;
 
+    using PQElem = pair<double, int>;
+    priority_queue<PQElem, vector<PQElem>, greater<>> pq;
+    pq.emplace(0.0, source);
+
+    vector<pair<int, double>> access;
+    unordered_set<int> found;
+
+    while (!pq.empty() && found.size() < k) {
+        auto [d, u] = pq.top(); pq.pop();
+        if (targetSet.count(u) && !found.count(u)) {
+            access.emplace_back(u, d);
+            found.insert(u);
+        }
+
+        for (auto [v, w] : graph[u]) {
+            if (dist[u] + w < dist[v]) {
+                dist[v] = dist[u] + w;
+                pq.emplace(dist[v], v);
+            }
+        }
+    }
+
+    sort(access.begin(), access.end(), [](auto& a, auto& b) { return a.second < b.second; });
+    return access;
+}
+
+unordered_map<int, vector<pair<int, double>>> computeAccessNodes(const Graph& graph, const unordered_map<int, Node>& nodeMap, int k) {
     int n = graph.size();
     unordered_map<int, vector<pair<int, double>>> access_nodes;
+    int node_count = 0;
 
     #pragma omp parallel for schedule(dynamic)
     for (int v = 0; v < n; ++v) {
-        vector<double> dist = bidirectionalDijkstra(graph, reverseGraph, v, transit_nodes);
-        priority_queue<pair<double, int>> maxHeap;
+        const Node& node = nodeMap.at(v);
+        vector<int> localTransits = getNearbyTransits(node.latitude, node.longitude, 2);
+        node_count += localTransits.size();
+        unordered_set<int> targetSet(localTransits.begin(), localTransits.end());
+        if (targetSet.empty()) continue;
 
-        for (int i = 0; i < transit_nodes.size(); ++i) {
-            int t = transit_nodes[i];
-            if (dist[i] < numeric_limits<double>::infinity()) {
-                if (maxHeap.size() < k) {
-                    maxHeap.emplace(dist[i], t);
-                } else if (dist[i] < maxHeap.top().first) {
-                    maxHeap.pop();
-                    maxHeap.emplace(dist[i], t);
-                }
-            }
-        }
-
-        vector<pair<int, double>> topK;
-        while (!maxHeap.empty()) {
-            auto [d, t] = maxHeap.top();
-            maxHeap.pop();
-            topK.emplace_back(t, d);
-        }
-        reverse(topK.begin(), topK.end());
+        vector<pair<int, double>> topK = unidirectionalDijkstra(graph, v, targetSet, k);
 
         #pragma omp critical
         {
@@ -192,7 +236,8 @@ unordered_map<int, vector<pair<int, double>>> computeAccessNodes(const Graph& gr
                 cout << "Processed node " << v << " / " << n << endl;
         }
     }
-
+    node_count = node_count / n;
+    cout << "Average Number of Transit Nodes in 25 Grid region: " << node_count << endl;
     return access_nodes;
 }
 
@@ -239,9 +284,15 @@ int main(int argc, char* argv[]) {
     vector<int> transitNodes = loadTransitNodes(transitFile);
     cout << "Loaded " << transitNodes.size() << " transit nodes.\n";
 
-    cout << "Computing top " << numAccessNodes << " access nodes for every graph node using bidirectional Dijkstra...\n";
+    for (int t: transitNodes){
+        const Node& node = nodeMap[t];
+        auto cell = getCell(node.latitude, node.longitude);
+        transitGrid[cell].push_back(t);
+    }
+
+    cout << "Computing top " << numAccessNodes << " access nodes for every graph node \n";
     auto start = chrono::high_resolution_clock::now();
-    auto accessMap = computeAccessNodes(graph, reverse, transitNodes, numAccessNodes);
+    auto accessMap = computeAccessNodes(graph, nodeMap, numAccessNodes);
     auto end = chrono::high_resolution_clock::now();
     chrono::duration<double> elapsed = end - start;
     cout << "Access node computation complete. Saving to file...\n";

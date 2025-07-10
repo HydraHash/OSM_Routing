@@ -100,7 +100,7 @@ vector<int> loadTransitNodes(const string& filename) {
     return transit_nodes;
 }
 
-pair<int, int> getCell(double lat, double lon, double cellSize = 1.0){
+pair<int, int> getCell(double lat, double lon, double cellSize = 2.0){
     int latIdx = static_cast<int>(lat/cellSize);
     int lonIdx = static_cast<int>(lon/cellSize);
     return {latIdx, lonIdx};
@@ -222,7 +222,7 @@ unordered_map<int, vector<pair<int, double>>> computeAccessNodes(const Graph& gr
     #pragma omp parallel for schedule(dynamic)
     for (int v = 0; v < n; ++v) {
         const Node& node = nodeMap.at(v);
-        vector<int> localTransits = getNearbyTransits(node.latitude, node.longitude, 2);
+        vector<int> localTransits = getNearbyTransits(node.latitude, node.longitude, 4);
         node_count += localTransits.size();
         unordered_set<int> targetSet(localTransits.begin(), localTransits.end());
         if (targetSet.empty()) continue;
@@ -237,7 +237,7 @@ unordered_map<int, vector<pair<int, double>>> computeAccessNodes(const Graph& gr
         }
     }
     node_count = node_count / n;
-    cout << "Average Number of Transit Nodes in 25 Grid region: " << node_count << endl;
+    cout << "Average Number of Transit Nodes in Grid region: " << node_count << endl;
     return access_nodes;
 }
 
@@ -286,7 +286,7 @@ int main(int argc, char* argv[]) {
 
     for (int t: transitNodes){
         const Node& node = nodeMap[t];
-        auto cell = getCell(node.latitude, node.longitude);
+        auto cell = getCell(node.latitude, node.longitude, 5.0);
         transitGrid[cell].push_back(t);
     }
 

@@ -141,6 +141,7 @@ CentralityResult approximateBetweennessCentrality(const Graph& graph, int num_sa
     vector<int> pivots;
     mt19937 rng(random_device{}());
     uniform_int_distribution<> dist(0, n - 1);
+    int counter_piv = 0;
     for (int i = 0; i < num_samples; ++i)
         pivots.push_back(dist(rng));
 
@@ -161,7 +162,10 @@ CentralityResult approximateBetweennessCentrality(const Graph& graph, int num_sa
                 if (v != source)
                     result.centrality[v] += delta[v];
             }
-            cout << "Finished pivot " << i+1 << "/" << num_samples << ", source: " << source << endl;
+            counter_piv++;
+            if (counter_piv % 10 == 0){
+                cout << "Finished in total " << counter_piv << " pivots from " << num_samples << ", source: " << source << endl;
+            }
         }
     }
 
@@ -185,6 +189,7 @@ void computeExactBetweennessForNodes(const Graph& graph, const string& inputFile
     in.close();
 
     vector<double> centrality(n, 0.0);
+    int counter_bc = 0;
 
     #pragma omp parallel for schedule(dynamic)
     for (int i = 0; i < targetNodes.size(); ++i) {
@@ -203,7 +208,10 @@ void computeExactBetweennessForNodes(const Graph& graph, const string& inputFile
                 if (v != source)
                     centrality[v] += delta[v];
             }
-            cout << "Finished exact betweenness from node " << source << " (" << i + 1 << "/" << targetNodes.size() << ")" << endl;
+            counter_bc++;
+            if (counter_bc % 10 == 0){
+                cout << "Finished exact betweenness from node " << source << " (" << counter_bc << "/" << targetNodes.size() << ")" << endl;
+            }
         }
     }
 
@@ -261,7 +269,7 @@ int main(int argc, char* argv[]) {
         outFile.close();
         cout << "Transit nodes written to 'transit_nodes.txt'.\n";
     }
-    computeExactBetweennessForNodes(graph, "transit_nodes.txt", "final_transit_nodes.txt", 1024);
+    computeExactBetweennessForNodes(graph, "transit_nodes.txt", "final_transit_nodes.txt", num_betweenness);
 
     return 0;
 }

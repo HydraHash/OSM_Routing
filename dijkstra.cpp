@@ -149,16 +149,12 @@ vector<int> reconstruct_path(int source, int target, const vector<int>& previous
 }
 
 
-
-
 int main(int argc, char* argv[]){
     if (argc != 2){
         cerr << "Wrong Usage! Necessary: " << argv[0] << " <input_file> <source_node_id> <target_node_id>" << endl;
         return 1;
     }
     string filePath = argv[1];
-    //int source = stoi(argv[2]);
-    //int target = stoi(argv[3]);
 
     auto [nodeMap, adjList] = parseFMIFile(filePath);
     if (nodeMap.empty() || adjList.empty()){
@@ -192,27 +188,6 @@ int main(int argc, char* argv[]){
         distances.clear();
         previous.clear();
     }
-
-    /*// Start timing
-    auto start = chrono::high_resolution_clock::now();
-
-    bool found = dijkstra_early_exit(source, target, adjList, distances, previous);
-
-    // Stop timing
-    auto stop = chrono::high_resolution_clock::now();
-    auto duration = chrono::duration_cast<chrono::milliseconds>(stop - start);
-
-    if (found) {
-        cout << "Shortest distance from " << source << " to " << target << ": " << distances[target] << endl;
-        auto path = reconstruct_path(source, target, previous);
-        cout << "Path: ";
-        for (int node : path) {
-            cout << node << " ";
-        }
-        cout << endl;
-    } else {
-        cout << "No path from " << source << " to " << target << " exists." << endl;
-    }*/
 
     cout << "Execution time: " << (total_duration/1000).count() << " milliseconds" << endl;
 

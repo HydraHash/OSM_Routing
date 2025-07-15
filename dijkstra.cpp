@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <unordered_map>
+#include <unordered_set>
 
 using namespace std;
 using Graph = vector<vector<pair<int, double>>>;
@@ -105,6 +106,7 @@ vector<pair<int, int>> read_tuples_from_file(const string& filename) {
     return result;
 }
 
+
 bool dijkstra_early_exit(int source, int target, const vector<vector<pair<int, double>>>& adjList, vector<double>& distances, vector<int>& previous) {
     int n = adjList.size();
     distances.assign(n, numeric_limits<double>::infinity());
@@ -136,6 +138,7 @@ bool dijkstra_early_exit(int source, int target, const vector<vector<pair<int, d
     return false;
 }
 
+
 vector<int> reconstruct_path(int source, int target, const vector<int>& previous){
     vector<int> path;
     for (int at = target; at != -1; at = previous[at]){
@@ -149,19 +152,99 @@ vector<int> reconstruct_path(int source, int target, const vector<int>& previous
 }
 
 
+bool bidirectionalDijkstra(const Graph& graph, const Graph& reverseGraph, int source, int target) {
+    int n = graph.size();
+    vector<double> dist_fwd(n, numeric_limits<double>::infinity());
+    vector<double> dist_bwd(n, numeric_limits<double>::infinity());
+    vector<bool> visited_fwd(n, false);
+    vector<bool> visited_bwd(n, false);
+
+    dist_fwd[source] = 0.0;
+    dist_bwd[target] = 0.0;
+
+    using PQElem = pair<double, int>;
+    priority_queue<PQElem, vector<PQElem>, greater<>> pq_fwd, pq_bwd;
+    pq_fwd.emplace(0.0, source);
+    pq_bwd.emplace(0.0, target);
+
+    double mu = numeric_limits<double>::infinity(); // Best path found so far
+
+    while (!pq_fwd.empty() || !pq_bwd.empty()) {
+        // Forward step
+        if (!pq_fwd.empty()) {
+            auto [dist_u, u] = pq_fwd.top(); pq_fwd.pop();
+            if (dist_u > dist_fwd[u]) continue;
+            visited_fwd[u] = true;
+
+            if (visited_bwd[u]) {
+                mu = min(mu, dist_fwd[u] + dist_bwd[u]);
+            }
+
+            for (auto [v, w] : graph[u]) {
+                if (dist_fwd[u] + w < dist_fwd[v]) {
+                    dist_fwd[v] = dist_fwd[u] + w;
+                    pq_fwd.emplace(dist_fwd[v], v);
+                }
+            }
+        }
+
+        // Backward step
+        if (!pq_bwd.empty()) {
+            auto [dist_u, u] = pq_bwd.top(); pq_bwd.pop();
+            if (dist_u > dist_bwd[u]) continue;
+            visited_bwd[u] = true;
+
+            if (visited_fwd[u]) {
+                mu = min(mu, dist_fwd[u] + dist_bwd[u]);
+            }
+
+            for (auto [v, w] : reverseGraph[u]) {
+                if (dist_bwd[u] + w < dist_bwd[v]) {
+                    dist_bwd[v] = dist_bwd[u] + w;
+                    pq_bwd.emplace(dist_bwd[v], v);
+                }
+            }
+        }
+
+        // Termination condition
+        int top_fwd = pq_fwd.empty() ? -1 : pq_fwd.top().second;
+        int top_bwd = pq_bwd.empty() ? -1 : pq_bwd.top().second;
+        double fwd_min = top_fwd != -1 ? dist_fwd[top_fwd] : numeric_limits<double>::infinity();
+        double bwd_min = top_bwd != -1 ? dist_bwd[top_bwd] : numeric_limits<double>::infinity();
+
+        if (fwd_min + bwd_min >= mu) {
+            return mu < numeric_limits<double>::infinity(); // Found path
+        }
+    }
+    return false;
+}
+
+
+Graph reverseGraph(const Graph& graph) {
+    int n = graph.size();
+    Graph rev(n);
+    for (int u = 0; u < n; ++u) {
+        for (auto [v, w] : graph[u]) {
+            rev[v].emplace_back(u, w);
+        }
+    }
+    return rev;
+}
+
 int main(int argc, char* argv[]){
     if (argc != 2){
-        cerr << "Wrong Usage! Necessary: " << argv[0] << " <input_file> <source_node_id> <target_node_id>" << endl;
+        cerr << "Wrong Usage! Necessary: " << argv[0] << " <graph_file>" << endl;
         return 1;
     }
     string filePath = argv[1];
 
     auto [nodeMap, adjList] = parseFMIFile(filePath);
+    auto reverse = reverseGraph(adjList);
     if (nodeMap.empty() || adjList.empty()){
         cerr << "Error reading graph data from file: No Nodes or Edges found." << endl;
     }
 
-    vector<pair<int, int>> tuples = read_tuples_from_file("tuples_4m.txt");
+    vector<pair<int, int>> tuples = read_tuples_from_file("tuples_4m_copy.txt");
 
     vector<double> distances;
     vector<int> previous;
@@ -174,7 +257,8 @@ int main(int argc, char* argv[]){
             cout << "Number of already computed dijkstras: " << number << endl;
         }
         auto start = chrono::high_resolution_clock::now();
-        bool found = dijkstra_early_exit(source, target, adjList, distances, previous);
+        //bool found = dijkstra_early_exit(source, target, adjList, distances, previous);
+        bool found = bidirectionalDijkstra(adjList, reverse, source, target);
         auto stop = chrono::high_resolution_clock::now();
         auto duration = chrono::duration_cast<chrono::milliseconds>(stop - start);
 
@@ -189,7 +273,7 @@ int main(int argc, char* argv[]){
         previous.clear();
     }
 
-    cout << "Execution time: " << (total_duration/1000).count() << " milliseconds" << endl;
+    cout << "Execution time: " << (total_duration/100).count() << " milliseconds" << endl;
 
     return 0;
 }

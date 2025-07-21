@@ -212,104 +212,6 @@ vector<pair<int, double>> unidirectionalDijkstra(const Graph& graph, int source,
 }
 
 
-unordered_map<int, vector<pair<int, double>>> computeAccessNodesPerCell(const Graph& graph, const unordered_map<int, Node>& nodeMap, const unordered_map<pair<int, int>, vector<int>, hash_pair>& cellToNodes, double cellSize, const unordered_set<int>& transitNodes) {
-    unordered_map<int, vector<pair<int, double>>> accessMap;
-
-    for (const auto& [cell, nodesInCell] : cellToNodes) {
-        vector<int> innerBoundary = getInnerBoundaryNodes(nodesInCell, nodeMap, cell, cellSize);
-        vector<int> outerBoundary = getOuterBoundaryNodes(cell, cellToNodes, nodeMap, cellSize);
-        unordered_set<int> outerSet(outerBoundary.begin(), outerBoundary.end());
-
-        unordered_set<int> cellAccess;  // access nodes for this cell
-
-        for (int src : innerBoundary) {
-            int n = graph.size();
-            vector<double> dist(n, numeric_limits<double>::infinity());
-            vector<int> previous(n, -1);
-            dist[src] = 0.0;
-            priority_queue<pair<double, int>, vector<pair<double, int>>, greater<>> pq;
-            pq.emplace(0.0, src);
-
-            while (!pq.empty()) {
-                auto [d, u] = pq.top(); pq.pop();
-                if (dist[u] < d) continue;
-                if (outerSet.count(u)) {
-                    // Backtrack path from u to src using previous[]
-                    int curr = u;
-                    while (curr != -1) {
-                        if (transitNodes.count(curr)) {
-                            cellAccess.insert(curr);
-                        }
-                        curr = previous[curr];
-                    }
-                }
-
-                for (auto [v, w] : graph[u]) {
-                    if (dist[u] + w < dist[v]) {
-                        dist[v] = dist[u] + w;
-                        previous[v] = u;
-                        pq.emplace(dist[v], v);
-                    }
-                }
-            }
-        }
-
-        // Assign same access node set to all nodes in the cell
-        for (int nodeID : nodesInCell) {
-            vector<pair<int, double>> accessList;
-            for (int accessID : cellAccess) {
-                // Compute true distance from nodeID to accessID
-                vector<double> dist(graph.size(), numeric_limits<double>::infinity());
-                vector<int> prev(graph.size(), -1);
-                dist[nodeID] = 0.0;
-                priority_queue<pair<double, int>, vector<pair<double, int>>, greater<>> pq;
-                pq.emplace(0.0, nodeID);
-
-                while (!pq.empty()) {
-                    auto [du, u] = pq.top(); pq.pop();
-                    if (u == accessID) break;
-                    if (du > dist[u]) continue;
-                    for (auto [v, w] : graph[u]) {
-                        if (du + w < dist[v]) {
-                            dist[v] = du + w;
-                            pq.emplace(dist[v], v);
-                        }
-                    }
-                }
-
-                if (dist[accessID] < numeric_limits<double>::infinity()) {
-                    accessList.emplace_back(accessID, dist[accessID]);
-                }
-            }
-            accessMap[nodeID] = accessList;
-        }
-    }
-    return accessMap;
-}
-
-
-unordered_map<int, unordered_map<int, double>> computeTransitNodeDistances(const Graph& graph, const Graph& reverseGraph, const vector<int>& transitNodes) {
-    int n = graph.size();
-    unordered_map<int, unordered_map<int, double>> result;
-
-    #pragma omp parallel for schedule(dynamic)
-    for (int i = 0; i < transitNodes.size(); ++i) {
-        int source = transitNodes[i];
-        vector<double> dist_fwd(n), dist_bwd(n);
-        vector<bool> visited_fwd(n), visited_bwd(n);
-
-        for (int j = 0; j < transitNodes.size(); ++j) {
-            int target = transitNodes[j];
-            double d = (source == target) ? 0.0 :
-                       bidirectionalDijkstra_distance(graph, reverseGraph, source, target, dist_fwd, dist_bwd, visited_fwd, visited_bwd);
-            #pragma omp critical
-            result[source][target] = d;
-        }
-    }
-    return result;
-}
-
-
 vector<int> getInnerBoundaryNodes(const vector<int>& cellNodes, const unordered_map<int, Node>& nodeMap, const pair<int, int>& cell, double cellSize) {
     // Return nodes in a margin band within the cell
     vector<int> boundary;
@@ -343,6 +245,137 @@ vector<int> getOuterBoundaryNodes(const pair<int, int>& cell, const unordered_ma
         }
     }
     return outerNodes;
+}
+
+
+unordered_map<int, vector<pair<int, double>>> computeAccessNodesPerCell(const Graph& graph, const unordered_map<int, Node>& nodeMap, const unordered_map<pair<int, int>, vector<int>, hash_pair>& cellToNodes,
+    double cellSize, const unordered_set<int>& transitNodes) {
+
+    unordered_map<int, vector<pair<int, double>>> accessMap;
+    vector<pair<int, int>> cellKeys;
+    for (const auto& [cell, _] : cellToNodes) {
+        cellKeys.push_back(cell);
+    }
+
+    int numCells = cellKeys.size();
+
+    #pragma omp parallel for schedule(dynamic)
+    for (int c = 0; c < numCells; ++c) {
+        auto cell = cellKeys[c];
+        const auto& nodesInCell = cellToNodes.at(cell);
+        vector<int> innerBoundary = getInnerBoundaryNodes(nodesInCell, nodeMap, cell, cellSize);
+        vector<int> outerBoundary = getOuterBoundaryNodes(cell, cellToNodes, nodeMap, cellSize);
+        unordered_set<int> outerSet(outerBoundary.begin(), outerBoundary.end());
+
+        unordered_set<int> cellAccess;
+
+        for (int src : innerBoundary) {
+            int n = graph.size();
+            vector<double> dist(n, numeric_limits<double>::infinity());
+            vector<int> previous(n, -1);
+            dist[src] = 0.0;
+            priority_queue<pair<double, int>, vector<pair<double, int>>, greater<>> pq;
+            pq.emplace(0.0, src);
+
+            while (!pq.empty()) {
+                auto [d, u] = pq.top(); pq.pop();
+                if (dist[u] < d) continue;
+                if (outerSet.count(u)) {
+                    int curr = u;
+                    while (curr != -1) {
+                        if (transitNodes.count(curr)) {
+                            cellAccess.insert(curr);
+                        }
+                        curr = previous[curr];
+                    }
+                }
+                for (auto [v, w] : graph[u]) {
+                    if (dist[u] + w < dist[v]) {
+                        dist[v] = dist[u] + w;
+                        previous[v] = u;
+                        pq.emplace(dist[v], v);
+                    }
+                }
+            }
+        }
+
+        unordered_map<int, vector<pair<int, double>>> localAccess;
+
+        for (int nodeID : nodesInCell) {
+            vector<pair<int, double>> accessList;
+            for (int accessID : cellAccess) {
+                vector<double> dist(graph.size(), numeric_limits<double>::infinity());
+                vector<int> prev(graph.size(), -1);
+                dist[nodeID] = 0.0;
+                priority_queue<pair<double, int>, vector<pair<double, int>>, greater<>> pq;
+                pq.emplace(0.0, nodeID);
+
+                while (!pq.empty()) {
+                    auto [du, u] = pq.top(); pq.pop();
+                    if (u == accessID) break;
+                    if (du > dist[u]) continue;
+                    for (auto [v, w] : graph[u]) {
+                        if (du + w < dist[v]) {
+                            dist[v] = du + w;
+                            pq.emplace(dist[v], v);
+                        }
+                    }
+                }
+
+                if (dist[accessID] < numeric_limits<double>::infinity()) {
+                    accessList.emplace_back(accessID, dist[accessID]);
+                }
+            }
+            localAccess[nodeID] = accessList;
+        }
+
+        // Merge into global map
+        #pragma omp critical
+        {
+            for (const auto& [v, list] : localAccess) {
+                accessMap[v] = list;
+            }
+            static int count = 0;
+            if (++count % 10 == 0) {
+                cout << "Processed " << count << " / " << numCells << " grid cells\n";
+            }
+        }
+    }
+
+    return accessMap;
+}
+
+
+unordered_map<int, unordered_map<int, double>> computeTransitNodeDistances(const Graph& graph, const Graph& reverseGraph, const vector<int>& transitNodes) {
+    int n = graph.size();
+    unordered_map<int, unordered_map<int, double>> result;
+
+    #pragma omp parallel for schedule(dynamic)
+    for (int i = 0; i < transitNodes.size(); ++i) {
+        int source = transitNodes[i];
+        vector<double> dist_fwd(n), dist_bwd(n);
+        vector<bool> visited_fwd(n), visited_bwd(n);
+
+        unordered_map<int, double> localDistances;
+
+        for (int j = 0; j < transitNodes.size(); ++j) {
+            int target = transitNodes[j];
+            double d = (source == target) ? 0.0 :
+                bidirectionalDijkstra_distance(graph, reverseGraph, source, target, dist_fwd, dist_bwd, visited_fwd, visited_bwd);
+            localDistances[target] = d;
+        }
+
+        #pragma omp critical
+        {
+            result[source] = std::move(localDistances);
+            static int completed = 0;
+            if (++completed % 100 == 0) {
+                cout << "Computed distances for " << completed << " / " << transitNodes.size() << " transit nodes\n";
+            }
+        }
+    }
+
+    return result;
 }
 
 
@@ -382,7 +415,9 @@ int main(int argc, char* argv[]) {
     string tdistOut = argv[4];
 
     auto [nodeMap, graph] = parseFMIFile(graphFile);
+    cout << "Finished parsing FMI File." << &endl;
     auto reverse = reverseGraph(graph);
+    cout << "Finished reversing Graph File." << &endl;
 
     unordered_map<pair<int, int>, vector<int>, hash_pair> cellToNodes;
     for (const auto& [id, node] : nodeMap) {
@@ -391,11 +426,14 @@ int main(int argc, char* argv[]) {
     }
 
     unordered_set<int> allTransitNodes = loadTransitNodes(transitFile);
+    cout << "Finished loading Transit Nodes. Starting with computation of Access Nodes." << &endl;
     auto accessMap = computeAccessNodesPerCell(graph, nodeMap, cellToNodes, 2.0, allTransitNodes);
 
+    cout << "Finished computing access nodes. Starting computation of Transit Distances." << &endl;
     vector<int> transitNodes(allTransitNodes.begin(), allTransitNodes.end());
     auto Tdist = computeTransitNodeDistances(graph, reverse, transitNodes);
 
+    cout << "Finished computing Transit distances. Starting Output." << &endl;
     saveAccessNodeTable(accessMap, accessOut);
     saveTransitDistanceTable(Tdist, tdistOut);
 

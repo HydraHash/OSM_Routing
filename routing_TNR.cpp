@@ -224,6 +224,83 @@ double tnrQuery(int source, int target, const Graph& graph, const AccessMap& acc
     return (best == numeric_limits<double>::infinity()) ? -1.0 : best;
 }
 
+double tnrQueryDebug(int source, int target, const unordered_map<int, vector<pair<int, double>>>& accessMap, const unordered_map<int, unordered_map<int, double>>& Tdist, const Graph& graph, const unordered_map<int, Node>& nodeMap, double gridThreshold = 4.0) {
+    // Step 1: Check grid distance
+    auto cellSrc = getCell(nodeMap.at(source).lat, nodeMap.at(source).lon, gridThreshold);
+    auto cellTgt = getCell(nodeMap.at(target).lat, nodeMap.at(target).lon, gridThreshold);
+    int dx = abs(cellSrc.first - cellTgt.first);
+    int dy = abs(cellSrc.second - cellTgt.second);
+
+    if (dx <= 4 && dy <= 4) {
+        cout << "[TNR] Short-range query, falling back to Dijkstra: " << source << " → " << target << "\n";
+        vector<double> dist;
+        vector<int> prev;
+        if (dijkstra_early_exit(source, target, graph, dist, prev))
+            return dist[target];
+        else
+            return -1.0;
+    }
+
+    // Step 2: Lookup access nodes
+    auto srcIt = accessMap.find(source);
+    auto tgtIt = accessMap.find(target);
+
+    if (srcIt == accessMap.end() || tgtIt == accessMap.end()) {
+        cout << "[DEBUG] Missing access nodes for source or target\n";
+        return -1.0;
+    }
+
+    const auto& A = srcIt->second;
+    const auto& B = tgtIt->second;
+
+    if (A.empty() || B.empty()) {
+        cout << "[DEBUG] No access nodes available for ";
+        if (A.empty()) cout << "source ";
+        if (B.empty()) cout << "target ";
+        cout << "\n";
+        return -1.0;
+    }
+
+    cout << "[DEBUG] Source: " << source << ", Access nodes:";
+    for (const auto& [a, d] : A) cout << " " << a << "(" << d << ")";
+    cout << "\n";
+
+    cout << "[DEBUG] Target: " << target << ", Access nodes:";
+    for (const auto& [b, d] : B) cout << " " << b << "(" << d << ")";
+    cout << "\n";
+
+    double best = numeric_limits<double>::infinity();
+    int bestA = -1, bestB = -1;
+
+    for (const auto& [a, da] : A) {
+        for (const auto& [b, db] : B) {
+            if (Tdist.count(a) && Tdist.at(a).count(b)) {
+                double total = da + Tdist.at(a).at(b) + db;
+                if (total < best) {
+                    best = total;
+                    bestA = a;
+                    bestB = b;
+                }
+            } else {
+                cout << "[DEBUG] No T-T entry: " << a << " → " << b << "\n";
+            }
+        }
+    }
+
+    if (best == numeric_limits<double>::infinity()) {
+        cout << "[DEBUG] No valid access-access path found between any access node pairs.\n";
+        cout << "--------------------------------------------------------------------------\n";
+        cout << "--------------------------------------------------------------------------\n";
+        return -1.0;
+    }
+
+    cout << "[DEBUG] Found path via access nodes: " << bestA << " → " << bestB
+         << " with cost: " << best << "\n";
+    cout << "--------------------------------------------------------------------------\n";
+    cout << "--------------------------------------------------------------------------\n";
+    return best;
+}
+
 
 int main(int argc, char* argv[]) {
     if (argc < 5) {
@@ -266,7 +343,8 @@ int main(int argc, char* argv[]) {
         int gdist = gridDistance(cellSrc, cellTgt);
 
         auto start = chrono::high_resolution_clock::now();
-        double dist = tnrQuery(source, target, graph, accessMap, Tdist, gdist, distances, previous);
+        //double dist = tnrQuery(source, target, graph, accessMap, Tdist, gdist, distances, previous);
+        double dist = tnrQueryDebug(source, target, accessMap, Tdist, graph, nodeMap);
         auto stop = chrono::high_resolution_clock::now();
         auto duration = chrono::duration_cast<chrono::microseconds>(stop-start);
 
@@ -281,7 +359,7 @@ int main(int argc, char* argv[]) {
         previous.clear();
     }
     cout << "Computed in total: " << number << "  Not found: " << not_found << "  found: " << found << &endl;
-    cout << "Execution time: " << (total_duration/1000).count() << " microseconds" << endl;
+    cout << "Execution time: " << (total_duration/found).count() << " microseconds" << endl;
     return 0;
 }
 

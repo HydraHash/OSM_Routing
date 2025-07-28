@@ -219,7 +219,7 @@ vector<int> getInnerBoundaryNodes(const vector<int>& cellNodes, const unordered_
     double lonMin = cell.second * cellSize;
     double latMax = latMin + cellSize;
     double lonMax = lonMin + cellSize;
-    double margin = 0.1 * cellSize;
+    double margin = 0.05 * cellSize;
 
     for (int nodeId : cellNodes) {
         const Node& node = nodeMap.at(nodeId);
@@ -379,26 +379,52 @@ unordered_map<int, unordered_map<int, double>> computeTransitNodeDistances(const
 }
 
 
-void saveAccessNodeTable(const unordered_map<int, vector<pair<int, double>>>& accessMap, const string& filename) {
-    ofstream out(filename);
-    for (const auto& [node, access] : accessMap) {
-        out << node;
-        for (auto [a, d] : access) {
-            out << " " << a << ":" << d;
+void saveAccessNodeTableBinary(const unordered_map<int, vector<pair<int, double>>>& accessMap, const string& filename) {
+    ofstream out(filename, ios::binary);
+    if (!out) {
+        cerr << "Error opening file for writing: " << filename << endl;
+        return;
+    }
+
+    uint32_t mapSize = accessMap.size();
+    out.write(reinterpret_cast<char*>(&mapSize), sizeof(mapSize));
+
+    for (const auto& [node, accessList] : accessMap) {
+        out.write(reinterpret_cast<const char*>(&node), sizeof(node));
+
+        uint32_t accessCount = accessList.size();
+        out.write(reinterpret_cast<char*>(&accessCount), sizeof(accessCount));
+
+        for (const auto& [a, d] : accessList) {
+            out.write(reinterpret_cast<const char*>(&a), sizeof(a));
+            out.write(reinterpret_cast<const char*>(&d), sizeof(d));
         }
-        out << "\n";
     }
     out.close();
 }
 
+void saveTransitDistanceTableBinary(const unordered_map<int, unordered_map<int, double>>& Tdist, const string& filename) {
+    ofstream out(filename, ios::binary);
+    if (!out) {
+        cerr << "Error opening file for writing: " << filename << endl;
+        return;
+    }
 
-void saveTransitDistanceTable(const unordered_map<int, unordered_map<int, double>>& Tdist, const string& filename) {
-    ofstream out(filename);
+    uint32_t totalPairs = 0;
+    for (const auto& [src, row] : Tdist) {
+        totalPairs += row.size();
+    }
+
+    out.write(reinterpret_cast<char*>(&totalPairs), sizeof(totalPairs));
+
     for (const auto& [src, row] : Tdist) {
         for (const auto& [tgt, dist] : row) {
-            out << src << " " << tgt << " " << dist << "\n";
+            out.write(reinterpret_cast<const char*>(&src), sizeof(src));
+            out.write(reinterpret_cast<const char*>(&tgt), sizeof(tgt));
+            out.write(reinterpret_cast<const char*>(&dist), sizeof(dist));
         }
     }
+
     out.close();
 }
 
@@ -434,8 +460,8 @@ int main(int argc, char* argv[]) {
     auto Tdist = computeTransitNodeDistances(graph, reverse, transitNodes);
 
     cout << "Finished computing Transit distances. Starting Output." << &endl;
-    saveAccessNodeTable(accessMap, accessOut);
-    saveTransitDistanceTable(Tdist, tdistOut);
+    saveAccessNodeTableBinary(accessMap, accessOut);
+    saveTransitDistanceTableBinary(Tdist, tdistOut);
 
     cout << "Finished computing access nodes and T x T distances." << endl;
     return 0;

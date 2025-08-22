@@ -36,6 +36,7 @@ int num_edges = 0;
 mutex io_mutex;
 unordered_map<pair<int, int>, vector<int>, hash_pair> transitGrid;
 
+
 pair<unordered_map<int, Node>, Graph> parseFMIFile(const string& filePath) {
     ifstream file(filePath);
     if (!file.is_open()) {
@@ -402,6 +403,7 @@ void saveAccessNodeTableBinary(const unordered_map<int, vector<pair<int, double>
     }
     out.close();
 }
+
 
 void saveTransitDistanceTableBinary(const unordered_map<int, unordered_map<int, double>>& Tdist, const string& filename) {
     ofstream out(filename, ios::binary);

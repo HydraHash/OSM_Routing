@@ -87,22 +87,6 @@ pair<unordered_map<int, Node>, Graph> parseFMIFile(const string& filePath) {
 }
 
 
-unordered_set<int> loadTransitNodes(const string& filename) {
-    unordered_set<int> transit_nodes;
-    ifstream file(filename);
-    if (!file.is_open()) {
-        cerr << "Failed to open transit node file: " << filename << endl;
-        return {};
-    }
-    int id;
-    while (file >> id) {
-        transit_nodes.emplace(id);
-    }
-    file.close();
-    return transit_nodes;
-}
-
-
 pair<int, int> getCell(double lat, double lon, double cellSize = 2.0){
     int latIdx = static_cast<int>(lat/cellSize);
     int lonIdx = static_cast<int>(lon/cellSize);
@@ -371,104 +355,6 @@ unordered_set<int> getOuterBoundaryNodes(const pair<int, int>& cell, const unord
 }
 
 
-/*unordered_map<int, vector<pair<int, double>>> computeAccessNodesPerCell(const Graph& graph, const unordered_map<int, Node>& nodeMap, const unordered_map<pair<int, int>, vector<int>, hash_pair>& cellToNodes,
-    double cellSize, const unordered_set<int>& transitNodes) {
-
-    unordered_map<int, vector<pair<int, double>>> accessMap;
-    vector<pair<int, int>> cellKeys;
-    for (const auto& [cell, _] : cellToNodes) {
-        cellKeys.push_back(cell);
-    }
-
-    int numCells = cellKeys.size();
-
-    #pragma omp parallel for schedule(dynamic)
-    for (int c = 0; c < numCells; ++c) {
-        auto cell = cellKeys[c];
-        const auto& nodesInCell = cellToNodes.at(cell);
-        vector<int> innerBoundary = getInnerBoundaryNodes(nodesInCell, nodeMap, cell, cellSize);
-        vector<int> outerBoundary = getOuterBoundaryNodes(cell, cellToNodes, nodeMap);
-        unordered_set<int> outerSet(outerBoundary.begin(), outerBoundary.end());
-
-        unordered_set<int> cellAccess;
-
-        for (int src : innerBoundary) {
-            int n = graph.size();
-            vector<double> dist(n, numeric_limits<double>::infinity());
-            vector<int> previous(n, -1);
-            dist[src] = 0.0;
-            priority_queue<pair<double, int>, vector<pair<double, int>>, greater<>> pq;
-            pq.emplace(0.0, src);
-
-            while (!pq.empty()) {
-                auto [d, u] = pq.top(); pq.pop();
-                if (dist[u] < d) continue;
-                if (outerSet.count(u)) {
-                    int curr = u;
-                    while (curr != -1) {
-                        if (transitNodes.count(curr)) {
-                            cellAccess.insert(curr);
-                        }
-                        curr = previous[curr];
-                    }
-                }
-                for (auto [v, w] : graph[u]) {
-                    if (dist[u] + w < dist[v]) {
-                        dist[v] = dist[u] + w;
-                        previous[v] = u;
-                        pq.emplace(dist[v], v);
-                    }
-                }
-            }
-        }
-
-        unordered_map<int, vector<pair<int, double>>> localAccess;
-
-        for (int nodeID : nodesInCell) {
-            vector<pair<int, double>> accessList;
-            for (int accessID : cellAccess) {
-                vector<double> dist(graph.size(), numeric_limits<double>::infinity());
-                vector<int> prev(graph.size(), -1);
-                dist[nodeID] = 0.0;
-                priority_queue<pair<double, int>, vector<pair<double, int>>, greater<>> pq;
-                pq.emplace(0.0, nodeID);
-
-                while (!pq.empty()) {
-                    auto [du, u] = pq.top(); pq.pop();
-                    if (u == accessID) break;
-                    if (du > dist[u]) continue;
-                    for (auto [v, w] : graph[u]) {
-                        if (du + w < dist[v]) {
-                            dist[v] = du + w;
-                            pq.emplace(dist[v], v);
-                        }
-                    }
-                }
-
-                if (dist[accessID] < numeric_limits<double>::infinity()) {
-                    accessList.emplace_back(accessID, dist[accessID]);
-                }
-            }
-            localAccess[nodeID] = accessList;
-        }
-
-        // Merge into global map
-        #pragma omp critical
-        {
-            for (const auto& [v, list] : localAccess) {
-                accessMap[v] = list;
-            }
-            static int count = 0;
-            if (++count % 10 == 0) {
-                cout << "Processed " << count << " / " << numCells << " grid cells\n";
-            }
-        }
-    }
-
-    return accessMap;
-}*/
-
-
 unordered_map<int, unordered_map<int, double>> computeTransitNodeDistances(const Graph& graph, const Graph& reverseGraph, const vector<int>& transitNodes) {
     int n = graph.size();
     unordered_map<int, unordered_map<int, double>> result;
@@ -571,13 +457,12 @@ int main(int argc, char* argv[]) {
     auto reverse = reverseGraph(graph);
     cout << "Finished reversing Graph File." << &endl;
 
-    unordered_set<int> allTransitNodes = loadTransitNodes(transitFile);
     cout << "Finished loading Transit Nodes. Starting with computation of Access Nodes." << &endl;
     //auto accessMap = computeAccessNodesPerCell(graph, nodeMap, cellToNodes, 2.0, allTransitNodes);
 
     cout << "Finished computing access nodes. Starting computation of Transit Distances." << &endl;
-    vector<int> transitNodes(allTransitNodes.begin(), allTransitNodes.end());
-    auto Tdist = computeTransitNodeDistances(graph, reverse, transitNodes);
+    //vector<int> transitNodes(allTransitNodes.begin(), allTransitNodes.end());
+    //auto Tdist = computeTransitNodeDistances(graph, reverse, transitNodes);
 
     cout << "Finished computing Transit distances. Starting Output." << &endl;
     //saveAccessNodeTableBinary(accessMap, accessOut);

@@ -94,18 +94,6 @@ pair<int, int> getCell(double lat, double lon, double cellSize = 2.0){
 }
 
 
-Graph reverseGraph(const Graph& graph) {
-    int n = graph.size();
-    Graph rev(n);
-    for (int u = 0; u < n; ++u) {
-        for (auto [v, w] : graph[u]) {
-            rev[v].emplace_back(u, w);
-        }
-    }
-    return rev;
-}
-
-
 int getSeedFromCell(const pair<int, int>& cell,
                     const unordered_map<int, Node>& nodeMap,
                     const unordered_map<pair<int,int>, vector<int>, hash_pair>& cellToNodes){
@@ -192,6 +180,41 @@ unordered_map<int, vector<int>> dijkstraCollectPaths(int source, const Graph& gr
     return paths;
 }
 
+
+unordered_set<int> getInnerBoundaryNodes(const vector<int>& cellNodes, const unordered_map<int, Node>& nodeMap, const pair<int, int>& cell, double cellSize) {
+    // Return nodes in a margin band within the cell
+    unordered_set<int> boundary;
+    double latMin = cell.first * cellSize;
+    double lonMin = cell.second * cellSize;
+    double latMax = latMin + cellSize;
+    double lonMax = lonMin + cellSize;
+    double margin = 0.05 * cellSize;
+
+    for (int nodeId : cellNodes) {
+        const Node& node = nodeMap.at(nodeId);
+        if (node.latitude - latMin < margin || latMax - node.latitude < margin ||
+            node.longitude - lonMin < margin || lonMax - node.longitude < margin) {
+            boundary.emplace(nodeId);
+        }
+    }
+    return boundary;
+}
+
+
+unordered_set<int> getOuterBoundaryNodes(const pair<int, int>& cell, const unordered_map<pair<int, int>, vector<int>, hash_pair>& cellToNodes, const unordered_map<int, Node>& nodeMap) {
+    unordered_set<int> outerNodes;
+    for (int di = -2; di <= 2; ++di) {
+        for (int dj = -2; dj <= 2; ++dj) {
+            if (abs(di) <= 1 && abs(dj) <= 1) continue;  // skip inner 3×3 neighborhood
+            pair<int, int> neighborCell = {cell.first + di, cell.second + dj};
+            if (cellToNodes.count(neighborCell)) {
+                const auto& nodes = cellToNodes.at(neighborCell);
+                outerNodes.emplace(outerNodes.end(), nodes.begin(), nodes.end());
+            }
+        }
+    }
+    return outerNodes;
+}
 
 unordered_map<pair<int, int>, vector<int>, hash_pair> accessNodesPerCell(const Graph& graph, const unordered_map<int, Node>& nodeMap, double cellSize){
     unordered_map<pair<int, int>, vector<int>, hash_pair> cellToNodes;
@@ -319,42 +342,6 @@ vector<pair<int, double>> unidirectionalDijkstra(const Graph& graph, int source,
 }
 
 
-unordered_set<int> getInnerBoundaryNodes(const vector<int>& cellNodes, const unordered_map<int, Node>& nodeMap, const pair<int, int>& cell, double cellSize) {
-    // Return nodes in a margin band within the cell
-    unordered_set<int> boundary;
-    double latMin = cell.first * cellSize;
-    double lonMin = cell.second * cellSize;
-    double latMax = latMin + cellSize;
-    double lonMax = lonMin + cellSize;
-    double margin = 0.05 * cellSize;
-
-    for (int nodeId : cellNodes) {
-        const Node& node = nodeMap.at(nodeId);
-        if (node.latitude - latMin < margin || latMax - node.latitude < margin ||
-            node.longitude - lonMin < margin || lonMax - node.longitude < margin) {
-            boundary.emplace(nodeId);
-        }
-    }
-    return boundary;
-}
-
-
-unordered_set<int> getOuterBoundaryNodes(const pair<int, int>& cell, const unordered_map<pair<int, int>, vector<int>, hash_pair>& cellToNodes, const unordered_map<int, Node>& nodeMap) {
-    unordered_set<int> outerNodes;
-    for (int di = -2; di <= 2; ++di) {
-        for (int dj = -2; dj <= 2; ++dj) {
-            if (abs(di) <= 1 && abs(dj) <= 1) continue;  // skip inner 3×3 neighborhood
-            pair<int, int> neighborCell = {cell.first + di, cell.second + dj};
-            if (cellToNodes.count(neighborCell)) {
-                const auto& nodes = cellToNodes.at(neighborCell);
-                outerNodes.emplace(outerNodes.end(), nodes.begin(), nodes.end());
-            }
-        }
-    }
-    return outerNodes;
-}
-
-
 unordered_map<int, unordered_map<int, double>> computeTransitNodeDistances(const Graph& graph, const Graph& reverseGraph, const vector<int>& transitNodes) {
     int n = graph.size();
     unordered_map<int, unordered_map<int, double>> result;
@@ -457,7 +444,7 @@ int main(int argc, char* argv[]) {
     auto reverse = reverseGraph(graph);
     cout << "Finished reversing Graph File." << &endl;
 
-    cout << "Finished loading Transit Nodes. Starting with computation of Access Nodes." << &endl;
+    //cout << "Finished loading Transit Nodes. Starting with computation of Access Nodes." << &endl;
     //auto accessMap = computeAccessNodesPerCell(graph, nodeMap, cellToNodes, 2.0, allTransitNodes);
 
     cout << "Finished computing access nodes. Starting computation of Transit Distances." << &endl;

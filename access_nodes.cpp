@@ -122,39 +122,6 @@ Graph reverseGraph(const Graph& graph) {
 }
 
 
-int getSeedFromCell(const pair<int, int>& cell,
-                    const unordered_map<int, Node>& nodeMap,
-                    const unordered_map<pair<int,int>, vector<int>, hash_pair>& cellToNodes){
-    const auto& nodes = cellToNodes.at(cell);
-    if (nodes.empty()){return -1;}
-
-    //Compute geographic centroid
-    double latSum = 0.0, lonSum = 0.0;
-    for (int id : nodes){
-        const Node& n = nodeMap.at(id);
-        latSum += n.latitude;
-        lonSum += n.longitude;
-    }
-    double centerLat = latSum / nodes.size();
-    double centerLon = lonSum / nodes.size();
-
-    //Compute nearest Node
-    int bestNode = -1;
-    double bestDist = numeric_limits<double>::infinity();
-    for (int id : nodes){
-        const Node& n = nodeMap.at(id);
-        double dLat = n.latitude - centerLat;
-        double dLon = n.longitude - centerLon;
-        double dist = dLat*dLat + dLon*dLon;
-        if (dist < bestDist){
-            bestNode = id;
-            bestDist = dist;
-        }
-    }
-    return bestNode;
-}
-
-
 double bidirectionalDijkstra_distance(const Graph& graph, const Graph& reverseGraph, int source, int target, vector<double>& dist_fwd, vector<double>& dist_bwd, vector<bool>& visited_fwd, vector<bool>& visited_bwd) {
     int n = graph.size();
     fill(dist_fwd.begin(), dist_fwd.end(), numeric_limits<double>::infinity());

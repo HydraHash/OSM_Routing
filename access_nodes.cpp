@@ -181,7 +181,7 @@ unordered_map<int, vector<int>> dijkstraCollectPaths(int source, const Graph& gr
 }
 
 
-unordered_set<int> getInnerBoundaryNodes(const vector<int>& cellNodes, const unordered_map<int, Node>& nodeMap, const pair<int, int>& cell, double cellSize) {
+unordered_set<int> getInnerBoundaryNodes(const vector<int>& cellNodes, const unordered_map<int, Node>& nodeMap, const pair<int, int>& cell, double cellSize, const Graph& graph) {
     // Return nodes in a margin band within the cell
     unordered_set<int> boundary;
     double latMin = cell.first * cellSize;
@@ -192,9 +192,17 @@ unordered_set<int> getInnerBoundaryNodes(const vector<int>& cellNodes, const uno
 
     for (int nodeId : cellNodes) {
         const Node& node = nodeMap.at(nodeId);
+        const auto& connectedNodesList = graph.at(nodeId);
         if (node.latitude - latMin < margin || latMax - node.latitude < margin ||
             node.longitude - lonMin < margin || lonMax - node.longitude < margin) {
-            boundary.emplace(nodeId);
+            bool outside = false;
+            for (const auto& [neighbor, dist] : connectedNodesList){
+                auto idN = nodeMap.find(neighbor);
+                if (idN == nodeMap.end()) continue;
+                auto nCell = getCell(idN->second.latitude, idN->second.longitude);
+                if (nCell != cell){outside = true; break;}
+            }
+            if (outside) boundary.emplace(nodeId);
         }
     }
     return boundary;
@@ -209,16 +217,17 @@ unordered_set<int> getOuterBoundaryNodes(const pair<int, int>& cell, const unord
             pair<int, int> neighborCell = {cell.first + di, cell.second + dj};
             if (cellToNodes.count(neighborCell)) {
                 const auto& nodes = cellToNodes.at(neighborCell);
-                outerNodes.emplace(outerNodes.end(), nodes.begin(), nodes.end());
+                outerNodes.insert(nodes.begin(), nodes.end());
             }
         }
     }
     return outerNodes;
 }
 
-unordered_map<pair<int, int>, vector<int>, hash_pair> accessNodesPerCell(const Graph& graph, const unordered_map<int, Node>& nodeMap, double cellSize){
+
+unordered_map<pair<int, int>, unordered_set<int>, hash_pair> accessNodesPerCell(const Graph& graph, const unordered_map<int, Node>& nodeMap, double cellSize){
     unordered_map<pair<int, int>, vector<int>, hash_pair> cellToNodes;
-    unordered_map<pair<int, int>, vector<int>, hash_pair> cellAccessNodes;
+    unordered_map<pair<int, int>, unordered_set<int>, hash_pair> cellAccessNodes;
 
     for (const auto& [id, node] : nodeMap) {
         auto cell = getCell(node.latitude, node.longitude);
@@ -228,19 +237,18 @@ unordered_map<pair<int, int>, vector<int>, hash_pair> accessNodesPerCell(const G
     for (const auto& [cell, _] : cellToNodes){
         int seed = getSeedFromCell(cell, nodeMap, cellToNodes);
         if (seed < 0){
-            cellToNodes.erase(cell);
             continue;
         }
         const auto& nodesInCell = cellToNodes.at(cell);
-        unordered_set<int> inBoundaryNodes = getInnerBoundaryNodes(nodesInCell, nodeMap, cell, cellSize);
+        unordered_set<int> inBoundaryNodes = getInnerBoundaryNodes(nodesInCell, nodeMap, cell, cellSize, graph);
         unordered_set<int> outBoundaryNodes = getOuterBoundaryNodes(cell, cellToNodes, nodeMap);
         auto paths = dijkstraCollectPaths(seed, graph, outBoundaryNodes);
 
-        vector<int> currentAccessNodes;
+        unordered_set<int> currentAccessNodes;
         for (const auto& [target, path] : paths) {
             for (int p : path){
                 if (inBoundaryNodes.find(p) != inBoundaryNodes.end()){
-                    currentAccessNodes.emplace_back(p);
+                    currentAccessNodes.emplace(p);
                 }
             }
         }
@@ -441,8 +449,8 @@ int main(int argc, char* argv[]) {
 
     auto [nodeMap, graph] = parseFMIFile(graphFile);
     cout << "Finished parsing FMI File." << &endl;
-    auto reverse = reverseGraph(graph);
-    cout << "Finished reversing Graph File." << &endl;
+
+    auto accessMap = accessNodesPerCell(graph, nodeMap, cellSize);
 
     //cout << "Finished loading Transit Nodes. Starting with computation of Access Nodes." << &endl;
     //auto accessMap = computeAccessNodesPerCell(graph, nodeMap, cellToNodes, 2.0, allTransitNodes);

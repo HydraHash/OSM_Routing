@@ -193,9 +193,11 @@ unordered_set<int> getInnerBoundaryNodes(const vector<int>& cellNodes, const uno
     for (int nodeId : cellNodes) {
         const Node& node = nodeMap.at(nodeId);
         const auto& connectedNodesList = graph.at(nodeId);
+
         if (node.latitude - latMin < margin || latMax - node.latitude < margin ||
             node.longitude - lonMin < margin || lonMax - node.longitude < margin) {
             bool outside = false;
+            //Check if nodeId has at least one neighbor outside its own cell
             for (const auto& [neighbor, dist] : connectedNodesList){
                 auto idN = nodeMap.find(neighbor);
                 if (idN == nodeMap.end()) continue;
@@ -209,15 +211,52 @@ unordered_set<int> getInnerBoundaryNodes(const vector<int>& cellNodes, const uno
 }
 
 
-unordered_set<int> getOuterBoundaryNodes(const pair<int, int>& cell, const unordered_map<pair<int, int>, vector<int>, hash_pair>& cellToNodes, const unordered_map<int, Node>& nodeMap) {
+unordered_set<int> getOuterBoundaryNodes(const pair<int, int>& cell, const unordered_map<pair<int, int>, vector<int>, hash_pair>& cellToNodes, 
+                                         const unordered_map<int, Node>& nodeMap, double cellSize) {
     unordered_set<int> outerNodes;
+    double margin = 0.05 * cellSize;
+
     for (int di = -2; di <= 2; ++di) {
         for (int dj = -2; dj <= 2; ++dj) {
             if (abs(di) <= 1 && abs(dj) <= 1) continue;  // skip inner 3×3 neighborhood
             pair<int, int> neighborCell = {cell.first + di, cell.second + dj};
-            if (cellToNodes.count(neighborCell)) {
-                const auto& nodes = cellToNodes.at(neighborCell);
-                outerNodes.insert(nodes.begin(), nodes.end());
+            auto it = cellToNodes.find(neighborCell);
+            if (it == cellToNodes.end()) continue;
+            double nLatMin = neighborCell.first * cellSize;
+            double nLonMin = neighborCell.second * cellSize;
+            double nLatMax = nLatMin + cellSize;
+            double nLonMax = nLonMin + cellSize;
+
+            // For each candidate node, check if it is near the side facing the center cell
+            for (int nodeId : it->second) {
+                const Node& node = nodeMap.at(nodeId);
+                bool nearFacingSide = false;
+
+                // if neighbor is above center (di = +2), nodes near its bottom side (toward center)
+                if (di > 0 && abs(di) == 2) {
+                    if ((node.latitude - nLatMin) < margin || (nLatMax - node.latitude) < margin) {
+                        nearFacingSide = true;
+                    }
+                }
+                // if neighbor is below center (di = -2)
+                if (di < 0 && abs(di) == 2) {
+                    if ((node.latitude - nLatMin) < margin || (nLatMax - node.latitude) < margin) {
+                        nearFacingSide = true;
+                    }
+                }
+                // horizontal facing checks (dj)
+                if (dj > 0 && abs(dj) == 2) {
+                    if ((node.longitude - nLonMin) < margin || (nLonMax - node.longitude) < margin) {
+                        nearFacingSide = true;
+                    }
+                }
+                if (dj < 0 && abs(dj) == 2) {
+                    if ((node.longitude - nLonMin) < margin || (nLonMax - node.longitude) < margin) {
+                        nearFacingSide = true;
+                    }
+                }
+
+                if (nearFacingSide) outerNodes.insert(nodeId);
             }
         }
     }
@@ -241,7 +280,7 @@ unordered_map<pair<int, int>, unordered_set<int>, hash_pair> accessNodesPerCell(
         }
         const auto& nodesInCell = cellToNodes.at(cell);
         unordered_set<int> inBoundaryNodes = getInnerBoundaryNodes(nodesInCell, nodeMap, cell, cellSize, graph);
-        unordered_set<int> outBoundaryNodes = getOuterBoundaryNodes(cell, cellToNodes, nodeMap);
+        unordered_set<int> outBoundaryNodes = getOuterBoundaryNodes(cell, cellToNodes, nodeMap, cellSize);
         auto paths = dijkstraCollectPaths(seed, graph, outBoundaryNodes);
 
         unordered_set<int> currentAccessNodes;

@@ -87,7 +87,7 @@ pair<unordered_map<int, Node>, Graph> parseFMIFile(const string& filePath) {
 }
 
 
-pair<int, int> getCell(double lat, double lon, double cellSize = 2.0){
+pair<int, int> getCell(double lat, double lon, double cellSize){
     int latIdx = static_cast<int>(lat/cellSize);
     int lonIdx = static_cast<int>(lon/cellSize);
     return {latIdx, lonIdx};
@@ -188,23 +188,25 @@ unordered_set<int> getInnerBoundaryNodes(const vector<int>& cellNodes, const uno
     double lonMin = cell.second * cellSize;
     double latMax = latMin + cellSize;
     double lonMax = lonMin + cellSize;
-    double margin = 0.05 * cellSize;
+    double eps = 1e-12;
+    double margin = 0.2 * cellSize + eps;
 
     for (int nodeId : cellNodes) {
         const Node& node = nodeMap.at(nodeId);
         const auto& connectedNodesList = graph.at(nodeId);
 
-        if (node.latitude - latMin < margin || latMax - node.latitude < margin ||
-            node.longitude - lonMin < margin || lonMax - node.longitude < margin) {
-            bool outside = false;
+        if (node.latitude - latMin <= margin || latMax - node.latitude <= margin ||
+            node.longitude - lonMin <= margin || lonMax - node.longitude <= margin) {
+            boundary.emplace(nodeId);
+            //bool outside = false;
             //Check if nodeId has at least one neighbor outside its own cell
-            for (const auto& [neighbor, dist] : connectedNodesList){
+            /*for (const auto& [neighbor, dist] : connectedNodesList){
                 auto idN = nodeMap.find(neighbor);
                 if (idN == nodeMap.end()) continue;
-                auto nCell = getCell(idN->second.latitude, idN->second.longitude);
+                auto nCell = getCell(idN->second.latitude, idN->second.longitude, cellSize);
                 if (nCell != cell){outside = true; break;}
             }
-            if (outside) boundary.emplace(nodeId);
+            if (outside) boundary.emplace(nodeId);*/
         }
     }
     return boundary;
@@ -214,7 +216,8 @@ unordered_set<int> getInnerBoundaryNodes(const vector<int>& cellNodes, const uno
 unordered_set<int> getOuterBoundaryNodes(const pair<int, int>& cell, const unordered_map<pair<int, int>, vector<int>, hash_pair>& cellToNodes, 
                                          const unordered_map<int, Node>& nodeMap, double cellSize) {
     unordered_set<int> outerNodes;
-    double margin = 0.05 * cellSize;
+    double eps = 1e-12;
+    double margin = 0.2 * cellSize + eps;
 
     for (int di = -2; di <= 2; ++di) {
         for (int dj = -2; dj <= 2; ++dj) {
@@ -234,28 +237,27 @@ unordered_set<int> getOuterBoundaryNodes(const pair<int, int>& cell, const unord
 
                 // if neighbor is above center (di = +2), nodes near its bottom side (toward center)
                 if (di > 0 && abs(di) == 2) {
-                    if ((node.latitude - nLatMin) < margin || (nLatMax - node.latitude) < margin) {
+                    if ((node.latitude - nLatMin) <= margin || (nLatMax - node.latitude) <= margin) {
                         nearFacingSide = true;
                     }
                 }
                 // if neighbor is below center (di = -2)
                 if (di < 0 && abs(di) == 2) {
-                    if ((node.latitude - nLatMin) < margin || (nLatMax - node.latitude) < margin) {
+                    if ((node.latitude - nLatMin) <= margin || (nLatMax - node.latitude) <= margin) {
                         nearFacingSide = true;
                     }
                 }
                 // horizontal facing checks (dj)
                 if (dj > 0 && abs(dj) == 2) {
-                    if ((node.longitude - nLonMin) < margin || (nLonMax - node.longitude) < margin) {
+                    if ((node.longitude - nLonMin) <= margin || (nLonMax - node.longitude) <= margin) {
                         nearFacingSide = true;
                     }
                 }
                 if (dj < 0 && abs(dj) == 2) {
-                    if ((node.longitude - nLonMin) < margin || (nLonMax - node.longitude) < margin) {
+                    if ((node.longitude - nLonMin) <= margin || (nLonMax - node.longitude) <= margin) {
                         nearFacingSide = true;
                     }
                 }
-
                 if (nearFacingSide) outerNodes.insert(nodeId);
             }
         }
@@ -269,7 +271,7 @@ unordered_map<pair<int, int>, unordered_set<int>, hash_pair> accessNodesPerCell(
     unordered_map<pair<int, int>, unordered_set<int>, hash_pair> cellAccessNodes;
 
     for (const auto& [id, node] : nodeMap) {
-        auto cell = getCell(node.latitude, node.longitude);
+        auto cell = getCell(node.latitude, node.longitude, cellSize);
         cellToNodes[cell].push_back(id);
     }
 
@@ -291,6 +293,11 @@ unordered_map<pair<int, int>, unordered_set<int>, hash_pair> accessNodesPerCell(
                 }
             }
         }
+        if (currentAccessNodes.size() < 3){
+            cout << "[DEBUG] Cell (" << cell.first << "," << cell.second << ")"
+            << " -> Nodes: " << nodesInCell.size()
+            << ", AccessNodes: " << currentAccessNodes.size() << endl;
+        }    
         cellAccessNodes.emplace(cell, currentAccessNodes);
         currentAccessNodes.clear();
     }
@@ -474,34 +481,53 @@ void saveTransitDistanceTableBinary(const unordered_map<int, unordered_map<int, 
 
 
 int main(int argc, char* argv[]) {
-    if (argc < 5) {
-        cerr << "Usage: " << argv[0] << " <graph_file> <transitfile> <access_output> <tt_output>" << endl;
+    if (argc < 4) {
+        cerr << "Usage: " << argv[0] << " <graph_file> <access_output> <tt_output>" << endl;
         return 1;
     }
 
     string graphFile = argv[1];
-    string transitFile = argv[2];
-    string accessOut = argv[3];
-    string tdistOut = argv[4];
+    string accessOut = argv[2];
+    string tdistOut = argv[3];
 
-    double cellSize = 2.0;
+    double cellSize = 3.0;
 
     auto [nodeMap, graph] = parseFMIFile(graphFile);
     cout << "Finished parsing FMI File." << &endl;
 
     auto accessMap = accessNodesPerCell(graph, nodeMap, cellSize);
 
+    int lowest = 99999;
+    int highest = 0;
+    int total = 0;
+
+    // Print the count of keys for each value
+    for (const auto& pair : accessMap) {
+        const auto& key_pair = pair.first;
+        const auto& value_set = pair.second;
+        
+        //cout << "For key (" << key_pair.first << ", " << key_pair.second << "), the value set has "
+                  //<< value_set.size() << " elements." << endl;
+        if (value_set.size() < lowest) lowest = value_set.size();
+        if (value_set.size() > highest) highest = value_set.size();
+        total += value_set.size();
+    }
+    double avg = total / accessMap.size();
+    cout << "Total count of key-value pairs in the map: " << accessMap.size() << endl;
+    cout << "Average number of AccessNodes per Cell: " << avg << endl;
+    cout << "Highest number of AccessNodes per Cell: " << highest << " and lowest: " << lowest << endl;
+
     //cout << "Finished loading Transit Nodes. Starting with computation of Access Nodes." << &endl;
     //auto accessMap = computeAccessNodesPerCell(graph, nodeMap, cellToNodes, 2.0, allTransitNodes);
 
-    cout << "Finished computing access nodes. Starting computation of Transit Distances." << &endl;
+    //cout << "Finished computing access nodes. Starting computation of Transit Distances." << &endl;
     //vector<int> transitNodes(allTransitNodes.begin(), allTransitNodes.end());
     //auto Tdist = computeTransitNodeDistances(graph, reverse, transitNodes);
 
-    cout << "Finished computing Transit distances. Starting Output." << &endl;
+    //cout << "Finished computing Transit distances. Starting Output." << &endl;
     //saveAccessNodeTableBinary(accessMap, accessOut);
     //saveTransitDistanceTableBinary(Tdist, tdistOut);
 
-    cout << "Finished computing access nodes and T x T distances." << endl;
+    //cout << "Finished computing access nodes and T x T distances." << endl;
     return 0;
 }

@@ -275,7 +275,9 @@ unordered_map<pair<int, int>, unordered_set<int>, hash_pair> accessNodesPerCell(
         cellToNodes[cell].push_back(id);
     }
 
+    #pragma omp parallel
     for (const auto& [cell, _] : cellToNodes){
+        unordered_map<pair<int, int>, unordered_set<int>, hash_pair> threadLocalAN;
         int seed = getSeedFromCell(cell, nodeMap, cellToNodes);
         if (seed < 0){
             continue;
@@ -302,6 +304,18 @@ unordered_map<pair<int, int>, unordered_set<int>, hash_pair> accessNodesPerCell(
         currentAccessNodes.clear();
     }
     return cellAccessNodes;
+}
+
+
+Graph reverseGraph(const Graph& graph) {
+    int n = graph.size();
+    Graph rev(n);
+    for (int u = 0; u < n; ++u) {
+        for (auto [v, w] : graph[u]) {
+            rev[v].emplace_back(u, w);
+        }
+    }
+    return rev;
 }
 
 

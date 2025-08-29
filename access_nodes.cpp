@@ -319,6 +319,85 @@ Graph reverseGraph(const Graph& graph) {
 }
 
 
+unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>, hash_pair>, hash_pair>distancePerCell(const Graph& graph,
+    const unordered_map<pair<int,int>, vector<int>, hash_pair>& cellToNodes, const unordered_map<pair<int,int>, vector<int>, hash_pair>& cellAccessNodes){
+    const int gSize = (int)graph.size();
+    Graph rGraph = reverseGraph(graph);
+    unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>, hash_pair>, hash_pair> result;
+
+    //convert to vector for parallelization
+    vector<pair<pair<int,int>, vector<int>>> cellList;
+    cellList.reserve(cellToNodes.size());
+    for (const auto& kv : cellToNodes){
+        cellList.emplace_back(kv.first, kv.second);
+    }
+
+    #pragma omp parallel for schedule(dynamic)
+    for (int i=0; i < (int)cellList.size(); ++i){
+        const auto currentCell = cellList[i].first;
+        unordered_set<int> nodesInCell(cellList[i].second.begin(), cellList[i].second.end());
+        unordered_map<int, vector<pair<int,double>>> perCellMap;
+        auto currentAN = cellAccessNodes.find(currentCell);
+        //if no AN for this cell, just place empty map
+        if (currentAN == cellAccessNodes.end() || currentAN->second.empty()){
+            #pragma omp critical
+            {
+                result.emplace(currentCell, perCellMap);
+            }
+            continue;
+        }
+        const vector<int> accessList = currentAN->second;
+        size_t numNodesInCell = nodesInCell.size();
+
+        //For each AN run Dijkstra on revGraph until all Nodes in Cell were found
+        for (int a : accessList) {
+            // standard Dijkstra arrays
+            const double INF = numeric_limits<double>::infinity();
+            vector<double> dist(gSize, INF);
+            vector<char> visited(gSize, 0);
+
+            using PQE = pair<double,int>;
+            priority_queue<PQE, vector<PQE>, greater<PQE>> pq;
+
+            dist[a] = 0.0;
+            pq.emplace(0.0, a);
+
+            size_t settled_count = 0;
+
+            while (!pq.empty() && settled_count < numNodesInCell) {
+                auto [d,u] = pq.top(); pq.pop();
+                if (d != dist[u]) continue;
+                if (visited[u]) continue;
+                visited[u] = 1;
+
+                // If u is a node in this cell, record dist[u] as distance from u->a in original graph
+                if (nodesInCell.find(u) != nodesInCell.end()) {
+                    perCellMap[u].emplace_back(a, d);
+                    ++settled_count;
+                    if (settled_count >= numNodesInCell) break;
+                }
+
+                // relax neighbors in revGraph (edges u -> v in revGraph correspond to v -> u in original)
+                for (const auto& vw : rGraph[u]) {
+                    int v = vw.first;
+                    double w = vw.second;
+                    double nd = d + w;
+                    if (nd < dist[v]) {
+                        dist[v] = nd;
+                        pq.emplace(nd, v);
+                    }
+                }
+            } // end single-source Dijkstra from access a
+        } // end for each access
+
+        #pragma omp critical
+        {
+            result.emplace(currentCell, move(perCellMap));
+        }
+    }
+}
+
+
 double bidirectionalDijkstra_distance(const Graph& graph, const Graph& reverseGraph, int source, int target, vector<double>& dist_fwd, vector<double>& dist_bwd, vector<bool>& visited_fwd, vector<bool>& visited_bwd) {
     int n = graph.size();
     fill(dist_fwd.begin(), dist_fwd.end(), numeric_limits<double>::infinity());

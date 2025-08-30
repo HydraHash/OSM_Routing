@@ -602,48 +602,83 @@ unordered_map<int, unordered_map<int, double>> computeTransitNodeDistances(const
 }
 
 
-void saveAccessNodeTableBinary(const unordered_map<int, vector<pair<int, double>>>& accessMap, const string& filename) {
+void saveDistancePerCell(
+    const unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>, hash_pair>, hash_pair>& distancePerCell,
+    const string& filename)
+{
     ofstream out(filename, ios::binary);
-    if (!out) {
-        cerr << "Error opening file for writing: " << filename << endl;
+    if (!out.is_open()) {
+        cerr << "saveDistancePerCellBinary: cannot open file '" << filename << "' for writing\n";
         return;
     }
 
-    uint32_t mapSize = accessMap.size();
-    out.write(reinterpret_cast<char*>(&mapSize), sizeof(mapSize));
+    // Header
+    const char magic[4] = {'D','P','C','1'}; // Distance Per Cell v1
+    out.write(magic, 4);
+    uint32_t version = 1;
+    out.write(reinterpret_cast<const char*>(&version), sizeof(version));
 
-    for (const auto& [node, accessList] : accessMap) {
-        out.write(reinterpret_cast<const char*>(&node), sizeof(node));
+    uint32_t numCells = static_cast<uint32_t>(distancePerCell.size());
+    out.write(reinterpret_cast<const char*>(&numCells), sizeof(numCells));
 
-        uint32_t accessCount = accessList.size();
-        out.write(reinterpret_cast<char*>(&accessCount), sizeof(accessCount));
+    for (const auto& cellEntry : distancePerCell) {
+        int32_t cellLat = cellEntry.first.first;
+        int32_t cellLon = cellEntry.first.second;
+        out.write(reinterpret_cast<const char*>(&cellLat), sizeof(cellLat));
+        out.write(reinterpret_cast<const char*>(&cellLon), sizeof(cellLon));
 
-        for (const auto& [a, d] : accessList) {
-            out.write(reinterpret_cast<const char*>(&a), sizeof(a));
-            out.write(reinterpret_cast<const char*>(&d), sizeof(d));
+        const auto& nodeMap = cellEntry.second;
+        uint32_t nodeCount = static_cast<uint32_t>(nodeMap.size());
+        out.write(reinterpret_cast<const char*>(&nodeCount), sizeof(nodeCount));
+
+        for (const auto& nodeEntry : nodeMap) {
+            int32_t nodeID = nodeEntry.first;
+            out.write(reinterpret_cast<const char*>(&nodeID), sizeof(nodeID));
+
+            const auto& vec = nodeEntry.second;
+            uint32_t k = static_cast<uint32_t>(vec.size());
+            out.write(reinterpret_cast<const char*>(&k), sizeof(k));
+
+            for (const auto& p : vec) {
+                int32_t accessID = static_cast<int32_t>(p.first);
+                double dist = p.second;
+                out.write(reinterpret_cast<const char*>(&accessID), sizeof(accessID));
+                out.write(reinterpret_cast<const char*>(&dist), sizeof(dist));
+            }
         }
     }
+
     out.close();
 }
 
 
-void saveTransitDistanceTableBinary(const unordered_map<int, unordered_map<int, double>>& Tdist, const string& filename) {
+void saveDistanceBetweenCells(
+    const unordered_map<int, unordered_map<int,double>>& distanceBetweenCells,
+    const string& filename)
+{
     ofstream out(filename, ios::binary);
-    if (!out) {
-        cerr << "Error opening file for writing: " << filename << endl;
+    if (!out.is_open()) {
+        cerr << "saveDistanceBetweenCellsBinary: cannot open file '" << filename << "' for writing\n";
         return;
     }
 
-    uint32_t totalPairs = 0;
-    for (const auto& [src, row] : Tdist) {
-        totalPairs += row.size();
-    }
+    const char magic[4] = {'D','B','C','1'}; // Dist Between Cells v1
+    out.write(magic, 4);
+    uint32_t version = 1;
+    out.write(reinterpret_cast<const char*>(&version), sizeof(version));
 
-    out.write(reinterpret_cast<char*>(&totalPairs), sizeof(totalPairs));
+    uint32_t numSources = static_cast<uint32_t>(distanceBetweenCells.size());
+    out.write(reinterpret_cast<const char*>(&numSources), sizeof(numSources));
 
-    for (const auto& [src, row] : Tdist) {
-        for (const auto& [tgt, dist] : row) {
-            out.write(reinterpret_cast<const char*>(&src), sizeof(src));
+    for (const auto& row : distanceBetweenCells) {
+        int32_t src = static_cast<int32_t>(row.first);
+        out.write(reinterpret_cast<const char*>(&src), sizeof(src));
+        const auto& mapRow = row.second;
+        uint32_t rowSize = static_cast<uint32_t>(mapRow.size());
+        out.write(reinterpret_cast<const char*>(&rowSize), sizeof(rowSize));
+        for (const auto& kv : mapRow) {
+            int32_t tgt = static_cast<int32_t>(kv.first);
+            double dist = kv.second;
             out.write(reinterpret_cast<const char*>(&tgt), sizeof(tgt));
             out.write(reinterpret_cast<const char*>(&dist), sizeof(dist));
         }

@@ -27,6 +27,14 @@ struct Edge {
     double distance;
 };
 
+struct hash_pair{
+    size_t operator()(const pair<int, int>& p) const {
+        auto h1 = hash<int>{}(p.first);
+        auto h2 = hash<int>{}(p.second);
+        return h1 ^ (h2 << 1); // or use boost::hash_combine
+    }
+};
+
 int num_nodes = 0;
 int num_edges = 0;
 
@@ -80,6 +88,14 @@ pair<unordered_map<int, Node>, vector<vector<pair<int, double>>>> parseFMIFile(c
     file.close();
     return {nodeMap, adjList};
 }
+
+
+pair<int, int> getCell(double lat, double lon, double cellSize){
+    int latIdx = static_cast<int>(lat/cellSize);
+    int lonIdx = static_cast<int>(lon/cellSize);
+    return {latIdx, lonIdx};
+}
+
 
 vector<pair<int, int>> read_tuples_from_file(const string& filename) {
     ifstream file(filename);
@@ -231,12 +247,172 @@ Graph reverseGraph(const Graph& graph) {
     return rev;
 }
 
+
+double computeRouteUsingPrecomputed(int source, int target, const unordered_map<int, Node>& nodeMap, const Graph& graph,
+    const unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>>, hash_pair>& distancePerCell,
+    const unordered_map<int, unordered_map<int,double>>& distancesBetweenCells){
+
+    // 1) Get source and target cells
+    auto sourceCell = getCell(nodeMap.at(source).latitude, nodeMap.at(source).longitude, 3.0);
+    auto targetCell = getCell(nodeMap.at(target).latitude, nodeMap.at(target).longitude, 3.0);
+
+    // 2) Lookup per-cell distances for source and target
+    auto itSrcCell = distancePerCell.find(sourceCell);
+    auto itTgtCell = distancePerCell.find(targetCell);
+
+    if (itSrcCell == distancePerCell.end() || itTgtCell == distancePerCell.end()) {
+        return -1.0; // No data
+    }
+
+    const auto& srcNodeMap = itSrcCell->second;
+    const auto& tgtNodeMap = itTgtCell->second;
+
+    auto itSrc = srcNodeMap.find(source);
+    auto itTgt = tgtNodeMap.find(target);
+
+    if (itSrc == srcNodeMap.end() || itTgt == tgtNodeMap.end()) {
+        return -1.0; // Missing local distances
+    }
+
+    const auto& sourceANs = itSrc->second;  // vector<pair<int,double>>
+    const auto& targetANs = itTgt->second;
+
+    // 3) Try all combinations of source AN and target AN
+    double bestDistance = numeric_limits<double>::infinity();
+    for (const auto& [sAN, distSrcAN] : sourceANs) {
+        auto itSRow = distancesBetweenCells.find(sAN);
+        if (itSRow == distancesBetweenCells.end()) continue;
+
+        for (const auto& [tAN, distTgtAN] : targetANs) {
+            auto itInter = itSRow->second.find(tAN);
+            if (itInter == itSRow->second.end()) continue;
+
+            double totalDist = distSrcAN + itInter->second + distTgtAN;
+            if (totalDist < bestDistance) {
+                bestDistance = totalDist;
+            }
+        }
+    }
+
+    return (bestDistance == numeric_limits<double>::infinity()) ? -1.0 : bestDistance;
+}
+
+
+// Reader
+unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>>, hash_pair>loadDistancePerCellBinary(const string& filename){
+    unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>>, hash_pair> distancePerCell;
+
+    ifstream in(filename, ios::binary);
+    if (!in.is_open()) {
+        cerr << "loadDistancePerCellBinary: cannot open file '" << filename << "' for reading\n";
+        return distancePerCell;
+    }
+
+    // Read and validate header
+    char magic[4];
+    in.read(magic, 4);
+    if (!in || magic[0] != 'D' || magic[1] != 'P' || magic[2] != 'C' || magic[3] != '1') {
+        cerr << "loadDistancePerCellBinary: bad magic or file format\n";
+        return distancePerCell;
+    }
+
+    uint32_t version = 0;
+    in.read(reinterpret_cast<char*>(&version), sizeof(version));
+    if (!in) { cerr << "loadDistancePerCellBinary: header read error\n"; return distancePerCell; }
+    // currently only version 1 supported; you could branch on version
+
+    uint32_t numCells = 0;
+    in.read(reinterpret_cast<char*>(&numCells), sizeof(numCells));
+    if (!in) { cerr << "loadDistancePerCellBinary: cannot read numCells\n"; return distancePerCell; }
+
+    for (uint32_t ci = 0; ci < numCells; ++ci) {
+        int32_t cellLat = 0, cellLon = 0;
+        in.read(reinterpret_cast<char*>(&cellLat), sizeof(cellLat));
+        in.read(reinterpret_cast<char*>(&cellLon), sizeof(cellLon));
+
+        uint32_t nodeCount = 0;
+        in.read(reinterpret_cast<char*>(&nodeCount), sizeof(nodeCount));
+
+        unordered_map<int, vector<pair<int,double>>> nodeMap;
+        nodeMap.reserve(nodeCount ? nodeCount : 1);
+
+        for (uint32_t ni = 0; ni < nodeCount; ++ni) {
+            int32_t nodeID = 0;
+            in.read(reinterpret_cast<char*>(&nodeID), sizeof(nodeID));
+
+            uint32_t k = 0;
+            in.read(reinterpret_cast<char*>(&k), sizeof(k));
+
+            vector<pair<int,double>> vec;
+            vec.reserve(k);
+            for (uint32_t ei = 0; ei < k; ++ei) {
+                int32_t accessID = 0;
+                double dist = 0.0;
+                in.read(reinterpret_cast<char*>(&accessID), sizeof(accessID));
+                in.read(reinterpret_cast<char*>(&dist), sizeof(dist));
+                vec.emplace_back(accessID, dist);
+            }
+            nodeMap.emplace(static_cast<int>(nodeID), std::move(vec));
+        }
+
+        distancePerCell.emplace(make_pair(static_cast<int>(cellLat), static_cast<int>(cellLon)), std::move(nodeMap));
+    }
+
+    in.close();
+    return distancePerCell;
+}
+
+
+unordered_map<int, unordered_map<int,double>> loadDistanceBetweenCellsBinary(const string& filename){
+    unordered_map<int, unordered_map<int,double>> distanceBetweenCells;
+
+    ifstream in(filename, ios::binary);
+    if (!in.is_open()) {
+        cerr << "loadDistanceBetweenCellsBinary: cannot open file '" << filename << "' for reading\n";
+        return distanceBetweenCells;
+    }
+
+    char magic[4];
+    in.read(magic, 4);
+    if (!in || magic[0] != 'D' || magic[1] != 'B' || magic[2] != 'C' || magic[3] != '1') {
+        cerr << "loadDistanceBetweenCellsBinary: bad magic or file format\n";
+        return distanceBetweenCells;
+    }
+
+    uint32_t version = 0;
+    in.read(reinterpret_cast<char*>(&version), sizeof(version));
+    uint32_t numSources = 0;
+    in.read(reinterpret_cast<char*>(&numSources), sizeof(numSources));
+
+    for (uint32_t si = 0; si < numSources; ++si) {
+        int32_t src = 0;
+        in.read(reinterpret_cast<char*>(&src), sizeof(src));
+        uint32_t rowSize = 0;
+        in.read(reinterpret_cast<char*>(&rowSize), sizeof(rowSize));
+        unordered_map<int,double> row;
+        row.reserve(rowSize ? rowSize : 1);
+        for (uint32_t ri = 0; ri < rowSize; ++ri) {
+            int32_t tgt = 0;
+            double dist = 0.0;
+            in.read(reinterpret_cast<char*>(&tgt), sizeof(tgt));
+            in.read(reinterpret_cast<char*>(&dist), sizeof(dist));
+            row.emplace(static_cast<int>(tgt), dist);
+        }
+        distanceBetweenCells.emplace(static_cast<int>(src), std::move(row));
+    }
+
+    in.close();
+    return distanceBetweenCells;
+}
+
+
 int main(int argc, char* argv[]){
-    if (argc != 2){
-        cerr << "Wrong Usage! Necessary: " << argv[0] << " <graph_file>" << endl;
+    if (argc != 3){
+        cerr << "Wrong Usage! Necessary: " << argv[0] << " <graph_file> <tuples_file>" << endl;
         return 1;
     }
     string filePath = argv[1];
+    string fileTuples = argv[2];
 
     auto [nodeMap, adjList] = parseFMIFile(filePath);
     auto reverse = reverseGraph(adjList);
@@ -244,7 +420,10 @@ int main(int argc, char* argv[]){
         cerr << "Error reading graph data from file: No Nodes or Edges found." << endl;
     }
 
-    vector<pair<int, int>> tuples = read_tuples_from_file("tuples_4m_copy.txt");
+    cout << "Reading Information from files..." << endl;
+    vector<pair<int, int>> tuples = read_tuples_from_file(fileTuples);
+    auto perCell = loadDistancePerCellBinary("inCellOut");
+    auto betCell = loadDistanceBetweenCellsBinary("betCellOut");
 
     vector<double> distances;
     vector<int> previous;
@@ -256,12 +435,23 @@ int main(int argc, char* argv[]){
         if (number % 10 == 0){
             cout << "Number of already computed dijkstras: " << number << endl;
         }
+
         auto start = chrono::high_resolution_clock::now();
-        //bool found = dijkstra_early_exit(source, target, adjList, distances, previous);
-        bool found = bidirectionalDijkstra(adjList, reverse, source, target);
+        bool found = dijkstra_early_exit(source, target, adjList, distances, previous);
+        //bool found = bidirectionalDijkstra(adjList, reverse, source, target);
+
+        //double dist = computeRouteUsingPrecomputed(source, target, nodeMap, adjList, perCell, betCell);
+
         auto stop = chrono::high_resolution_clock::now();
         auto duration = chrono::duration_cast<chrono::milliseconds>(stop - start);
 
+        /*if (dist < 0) {
+            cout << "Route between source node " << source << " and target node " << target << " has not been found!" << endl;
+        } else {
+            total_duration += duration;
+            number++;
+        }*/
+        
         if (found == false){
             cout << "Route between source node " << source << " and target node " << target << " has not been found!" << endl;
         }

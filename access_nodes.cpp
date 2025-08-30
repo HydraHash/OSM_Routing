@@ -266,18 +266,32 @@ unordered_set<int> getOuterBoundaryNodes(const pair<int, int>& cell, const unord
 }
 
 
-unordered_map<pair<int, int>, unordered_set<int>, hash_pair> accessNodesPerCell(const Graph& graph, const unordered_map<int, Node>& nodeMap, double cellSize){
+unordered_map<pair<int, int>, vector<int>, hash_pair> computeCellToNodes(const unordered_map<int, Node>& nodeMap, double cellSize){
     unordered_map<pair<int, int>, vector<int>, hash_pair> cellToNodes;
-    unordered_map<pair<int, int>, unordered_set<int>, hash_pair> cellAccessNodes;
-
     for (const auto& [id, node] : nodeMap) {
         auto cell = getCell(node.latitude, node.longitude, cellSize);
         cellToNodes[cell].push_back(id);
     }
+    return cellToNodes;
+}
 
-    #pragma omp parallel
-    for (const auto& [cell, _] : cellToNodes){
-        unordered_map<pair<int, int>, unordered_set<int>, hash_pair> threadLocalAN;
+
+unordered_map<pair<int, int>, vector<int>, hash_pair> accessNodesPerCell(const Graph& graph, const unordered_map<int, Node>& nodeMap, 
+            double cellSize, unordered_map<pair<int, int>, vector<int>, hash_pair> cellToNodes){
+    unordered_map<pair<int, int>, vector<int>, hash_pair> cellAccessNodes;
+
+    //Create vector of cells for openMP parallelizatino
+    vector<pair<pair<int,int>, vector<int>>> cellList;
+    cellList.reserve(cellAccessNodes.size());
+    for (const auto &kv : cellToNodes){
+        cellList.emplace_back(kv.first, kv.second);
+    }
+
+    #pragma omp parallel for schedule(dynamic)
+    for(int i=0; i<(int)cellList.size(); ++i){
+        const auto cell = cellList[i].first;
+        const auto nodesInCell = cellList[i].second;
+
         int seed = getSeedFromCell(cell, nodeMap, cellToNodes);
         if (seed < 0){
             continue;
@@ -295,13 +309,15 @@ unordered_map<pair<int, int>, unordered_set<int>, hash_pair> accessNodesPerCell(
                 }
             }
         }
-        if (currentAccessNodes.size() < 3){
+        /*if (currentAccessNodes.size() < 3){
             cout << "[DEBUG] Cell (" << cell.first << "," << cell.second << ")"
             << " -> Nodes: " << nodesInCell.size()
             << ", AccessNodes: " << currentAccessNodes.size() << endl;
-        }    
-        cellAccessNodes.emplace(cell, currentAccessNodes);
-        currentAccessNodes.clear();
+        }  */
+       #pragma omp critical
+       {
+        cellAccessNodes.emplace(cell, move(currentAccessNodes));
+       }  
     }
     return cellAccessNodes;
 }
@@ -319,13 +335,13 @@ Graph reverseGraph(const Graph& graph) {
 }
 
 
-unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>, hash_pair>, hash_pair>distancePerCell(const Graph& graph,
-    const unordered_map<pair<int,int>, vector<int>, hash_pair>& cellToNodes, const unordered_map<pair<int,int>, vector<int>, hash_pair>& cellAccessNodes){
+unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>, hash_pair>, hash_pair>distancePerCell(const Graph& graph, const Graph& rGraph,
+        const unordered_map<pair<int,int>, vector<int>, hash_pair>& cellToNodes, const unordered_map<pair<int,int>, vector<int>, hash_pair>& cellAccessNodes){
     const int gSize = (int)graph.size();
-    Graph rGraph = reverseGraph(graph);
+    
     unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>, hash_pair>, hash_pair> result;
 
-    //convert to vector for parallelization
+    //Create vector of cells for openMP parallelizatino    
     vector<pair<pair<int,int>, vector<int>>> cellList;
     cellList.reserve(cellToNodes.size());
     for (const auto& kv : cellToNodes){
@@ -395,6 +411,7 @@ unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>, hash_p
             result.emplace(currentCell, move(perCellMap));
         }
     }
+    return result;
 }
 
 
@@ -701,21 +718,22 @@ int main(int argc, char* argv[]) {
     double cellSize = 3.0;
 
     auto [nodeMap, graph] = parseFMIFile(graphFile);
-    cout << "Finished parsing FMI File." << &endl;
+    cout << "Finished parsing FMI File. Computing cellToNodes..." << &endl;
 
-    auto accessMap = accessNodesPerCell(graph, nodeMap, cellSize);
+    Graph rGraph = reverseGraph(graph);
 
+    auto cellToNodes = computeCellToNodes(nodeMap, cellSize);
+    cout << "Finished computing cellToNodes. Starting computation of Access Nodes per Cell." << &endl;
+
+    auto accessMap = accessNodesPerCell(graph, nodeMap, cellSize, cellToNodes);
+    // Print the count of keys for each value
     int lowest = 99999;
     int highest = 0;
     int total = 0;
-
-    // Print the count of keys for each value
     for (const auto& pair : accessMap) {
         const auto& key_pair = pair.first;
         const auto& value_set = pair.second;
         
-        //cout << "For key (" << key_pair.first << ", " << key_pair.second << "), the value set has "
-                  //<< value_set.size() << " elements." << endl;
         if (value_set.size() < lowest) lowest = value_set.size();
         if (value_set.size() > highest) highest = value_set.size();
         total += value_set.size();
@@ -725,17 +743,17 @@ int main(int argc, char* argv[]) {
     cout << "Average number of AccessNodes per Cell: " << avg << endl;
     cout << "Highest number of AccessNodes per Cell: " << highest << " and lowest: " << lowest << endl;
 
-    //cout << "Finished loading Transit Nodes. Starting with computation of Access Nodes." << &endl;
-    //auto accessMap = computeAccessNodesPerCell(graph, nodeMap, cellToNodes, 2.0, allTransitNodes);
+    cout << "Finished computing access nodes per Cell. Starting computation of per Cell distances." << &endl;
+    auto distancesPerCell = distancePerCell(graph, rGraph, cellToNodes, accessMap);
+    
+    cout << "Finished computation of Distances per cell. Starting computation of distances between cells." << &endl;
+    auto distancesBetweenCells = distanceBetweenCells(graph, accessMap);
 
-    //cout << "Finished computing access nodes. Starting computation of Transit Distances." << &endl;
-    //vector<int> transitNodes(allTransitNodes.begin(), allTransitNodes.end());
-    //auto Tdist = computeTransitNodeDistances(graph, reverse, transitNodes);
+    cout << "Finished computation of Distances between cells. Writing binary information." << &endl;
+    saveDistancePerCell(distancesPerCell, "perCellDistances");
+    saveDistanceBetweenCells(distancesBetweenCells, "betweenCellDistance");
 
-    //cout << "Finished computing Transit distances. Starting Output." << &endl;
-    //saveAccessNodeTableBinary(accessMap, accessOut);
-    //saveTransitDistanceTableBinary(Tdist, tdistOut);
+    cout << "Finished." << &endl;
 
-    //cout << "Finished computing access nodes and T x T distances." << endl;
     return 0;
 }

@@ -282,7 +282,7 @@ unordered_map<pair<int, int>, vector<int>, hash_pair> accessNodesPerCell(const G
 
     //Create vector of cells for openMP parallelizatino
     vector<pair<pair<int,int>, vector<int>>> cellList;
-    cellList.reserve(cellAccessNodes.size());
+    cellList.reserve(cellToNodes.size());
     for (const auto &kv : cellToNodes){
         cellList.emplace_back(kv.first, kv.second);
     }
@@ -290,13 +290,13 @@ unordered_map<pair<int, int>, vector<int>, hash_pair> accessNodesPerCell(const G
     #pragma omp parallel for schedule(dynamic)
     for(int i=0; i<(int)cellList.size(); ++i){
         const auto cell = cellList[i].first;
-        const auto nodesInCell = cellList[i].second;
+        const auto& nodesInCell = cellList[i].second;
 
         int seed = getSeedFromCell(cell, nodeMap, cellToNodes);
         if (seed < 0){
             continue;
         }
-        const auto& nodesInCell = cellToNodes.at(cell);
+        
         unordered_set<int> inBoundaryNodes = getInnerBoundaryNodes(nodesInCell, nodeMap, cell, cellSize, graph);
         unordered_set<int> outBoundaryNodes = getOuterBoundaryNodes(cell, cellToNodes, nodeMap, cellSize);
         auto paths = dijkstraCollectPaths(seed, graph, outBoundaryNodes);
@@ -316,7 +316,7 @@ unordered_map<pair<int, int>, vector<int>, hash_pair> accessNodesPerCell(const G
         }  */
        #pragma omp critical
        {
-        cellAccessNodes.emplace(cell, move(currentAccessNodes));
+        cellAccessNodes.emplace(cell, vector<int>(currentAccessNodes.begin(), currentAccessNodes.end()));
        }  
     }
     return cellAccessNodes;
@@ -335,11 +335,11 @@ Graph reverseGraph(const Graph& graph) {
 }
 
 
-unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>, hash_pair>, hash_pair>distancePerCell(const Graph& graph, const Graph& rGraph,
+unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>>, hash_pair>distancePerCell(const Graph& graph, const Graph& rGraph,
         const unordered_map<pair<int,int>, vector<int>, hash_pair>& cellToNodes, const unordered_map<pair<int,int>, vector<int>, hash_pair>& cellAccessNodes){
     const int gSize = (int)graph.size();
     
-    unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>, hash_pair>, hash_pair> result;
+    unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>>, hash_pair> result;
 
     //Create vector of cells for openMP parallelizatino    
     vector<pair<pair<int,int>, vector<int>>> cellList;
@@ -494,133 +494,8 @@ unordered_map<int, unordered_map<int,double>> distanceBetweenCells(const Graph& 
     return transitDistMap;
 }
 
-
-double bidirectionalDijkstra_distance(const Graph& graph, const Graph& reverseGraph, int source, int target, vector<double>& dist_fwd, vector<double>& dist_bwd, vector<bool>& visited_fwd, vector<bool>& visited_bwd) {
-    int n = graph.size();
-    fill(dist_fwd.begin(), dist_fwd.end(), numeric_limits<double>::infinity());
-    fill(dist_bwd.begin(), dist_bwd.end(), numeric_limits<double>::infinity());
-    fill(visited_fwd.begin(), visited_fwd.end(), false);
-    fill(visited_bwd.begin(), visited_bwd.end(), false);
-
-    using PQElem = pair<double, int>;
-    priority_queue<PQElem, vector<PQElem>, greater<>> pq_fwd, pq_bwd;
-
-    dist_fwd[source] = 0.0;
-    dist_bwd[target] = 0.0;
-    pq_fwd.emplace(0.0, source);
-    pq_bwd.emplace(0.0, target);
-
-    double mu = numeric_limits<double>::infinity();
-
-    while (!pq_fwd.empty() || !pq_bwd.empty()) {
-        // Forward step
-        if (!pq_fwd.empty()) {
-            auto [du, u] = pq_fwd.top(); pq_fwd.pop();
-            if (du > dist_fwd[u]) continue;
-            visited_fwd[u] = true;
-
-            if (visited_bwd[u]) {
-                mu = min(mu, dist_fwd[u] + dist_bwd[u]);
-            }
-
-            for (auto [v, w] : graph[u]) {
-                if (dist_fwd[u] + w < dist_fwd[v]) {
-                    dist_fwd[v] = dist_fwd[u] + w;
-                    pq_fwd.emplace(dist_fwd[v], v);
-                }
-            }
-        }
-
-        // Backward step
-        if (!pq_bwd.empty()) {
-            auto [du, u] = pq_bwd.top(); pq_bwd.pop();
-            if (du > dist_bwd[u]) continue;
-            visited_bwd[u] = true;
-
-            if (visited_fwd[u]) {
-                mu = min(mu, dist_fwd[u] + dist_bwd[u]);
-            }
-
-            for (auto [v, w] : reverseGraph[u]) {
-                if (dist_bwd[u] + w < dist_bwd[v]) {
-                    dist_bwd[v] = dist_bwd[u] + w;
-                    pq_bwd.emplace(dist_bwd[v], v);
-                }
-            }
-        }
-
-        double fwd_min = pq_fwd.empty() ? numeric_limits<double>::infinity() : pq_fwd.top().first;
-        double bwd_min = pq_bwd.empty() ? numeric_limits<double>::infinity() : pq_bwd.top().first;
-
-        if (fwd_min + bwd_min >= mu) {
-            break;
-        }
-    }
-
-    return mu < numeric_limits<double>::infinity() ? mu : -1.0; // -1.0 signals unreachable
-}
-
-
-vector<pair<int, double>> unidirectionalDijkstra(const Graph& graph, int source, const unordered_set<int>& targets, int k) {
-    int n = graph.size();
-    vector<double> dist(n, numeric_limits<double>::infinity());
-    dist[source] = 0.0;
-    priority_queue<pair<double, int>, vector<pair<double, int>>, greater<>> pq;
-    pq.emplace(0.0, source);
-    unordered_set<int> visited;
-    vector<pair<int, double>> result;
-
-    while (!pq.empty() && result.size() < k) {
-        auto [du, u] = pq.top(); pq.pop();
-        if (visited.count(u)) continue;
-        visited.insert(u);
-        if (targets.count(u)) result.emplace_back(u, du);
-        for (auto [v, w] : graph[u]) {
-            if (du + w < dist[v]) {
-                dist[v] = du + w;
-                pq.emplace(dist[v], v);
-            }
-        }
-    }
-    return result;
-}
-
-
-unordered_map<int, unordered_map<int, double>> computeTransitNodeDistances(const Graph& graph, const Graph& reverseGraph, const vector<int>& transitNodes) {
-    int n = graph.size();
-    unordered_map<int, unordered_map<int, double>> result;
-
-    #pragma omp parallel for schedule(dynamic)
-    for (int i = 0; i < transitNodes.size(); ++i) {
-        int source = transitNodes[i];
-        vector<double> dist_fwd(n), dist_bwd(n);
-        vector<bool> visited_fwd(n), visited_bwd(n);
-
-        unordered_map<int, double> localDistances;
-
-        for (int j = 0; j < transitNodes.size(); ++j) {
-            int target = transitNodes[j];
-            double d = (source == target) ? 0.0 :
-                bidirectionalDijkstra_distance(graph, reverseGraph, source, target, dist_fwd, dist_bwd, visited_fwd, visited_bwd);
-            localDistances[target] = d;
-        }
-
-        #pragma omp critical
-        {
-            result[source] = std::move(localDistances);
-            static int completed = 0;
-            if (++completed % 100 == 0) {
-                cout << "Computed distances for " << completed << " / " << transitNodes.size() << " transit nodes\n";
-            }
-        }
-    }
-
-    return result;
-}
-
-
 void saveDistancePerCell(
-    const unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>, hash_pair>, hash_pair>& distancePerCell,
+    const unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>>, hash_pair>& distancePerCell,
     const string& filename)
 {
     ofstream out(filename, ios::binary);
@@ -707,13 +582,13 @@ void saveDistanceBetweenCells(
 
 int main(int argc, char* argv[]) {
     if (argc < 4) {
-        cerr << "Usage: " << argv[0] << " <graph_file> <access_output> <tt_output>" << endl;
+        cerr << "Usage: " << argv[0] << " <graph_file> <in_cell_output> <between_cell_output>" << endl;
         return 1;
     }
 
     string graphFile = argv[1];
-    string accessOut = argv[2];
-    string tdistOut = argv[3];
+    string inCell = argv[2];
+    string betweenCell = argv[3];
 
     double cellSize = 3.0;
 
@@ -725,7 +600,7 @@ int main(int argc, char* argv[]) {
     auto cellToNodes = computeCellToNodes(nodeMap, cellSize);
     cout << "Finished computing cellToNodes. Starting computation of Access Nodes per Cell." << &endl;
 
-    auto accessMap = accessNodesPerCell(graph, nodeMap, cellSize, cellToNodes);
+    unordered_map<pair<int, int>, vector<int>, hash_pair> accessMap = accessNodesPerCell(graph, nodeMap, cellSize, cellToNodes);
     // Print the count of keys for each value
     int lowest = 99999;
     int highest = 0;
@@ -750,8 +625,8 @@ int main(int argc, char* argv[]) {
     auto distancesBetweenCells = distanceBetweenCells(graph, accessMap);
 
     cout << "Finished computation of Distances between cells. Writing binary information." << &endl;
-    saveDistancePerCell(distancesPerCell, "perCellDistances");
-    saveDistanceBetweenCells(distancesBetweenCells, "betweenCellDistance");
+    saveDistancePerCell(distancesPerCell, inCell);
+    saveDistanceBetweenCells(distancesBetweenCells, betweenCell);
 
     cout << "Finished." << &endl;
 

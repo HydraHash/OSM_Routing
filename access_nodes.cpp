@@ -398,6 +398,86 @@ unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>, hash_p
 }
 
 
+unordered_map<int, unordered_map<int,double>> distanceBetweenCells(const Graph& graph, const unordered_map<pair<int,int>, vector<int>, hash_pair>& cellAccessNodes){
+    const int gSize = (int)graph.size();
+    unordered_map<int, unordered_map<int,double>> transitDistMap;
+
+    // 1) collect unique access node IDs into a vector (indexable)
+    unordered_set<int> accessNodeSet;
+    accessNodeSet.reserve(1024);
+    for (const auto& kv : cellAccessNodes) {
+        for (int nodeId : kv.second) accessNodeSet.insert(nodeId);
+    }
+
+    vector<int> accessList;
+    accessList.reserve(accessNodeSet.size());
+    for (int id : accessNodeSet) accessList.push_back(id);
+
+    const int ANcount = (int)accessList.size();
+    if (ANcount == 0) return transitDistMap;
+
+    // 2) prepare fast membership lookup (dense vector) for targets
+    vector<char> isTarget(gSize, 0);
+    for (int id : accessList) {
+        if (id >= 0 && id < gSize) isTarget[id] = 1;
+    }
+
+    // 3) per-source result rows (indexed by source index i)
+    vector<unordered_map<int,double>> rows;
+    rows.resize(ANcount);
+
+    // 4) parallel loop over sources (index-based)
+    #pragma omp parallel for schedule(dynamic)
+    for (int i = 0; i < ANcount; ++i) {
+        int src = accessList[i];
+
+        // Dijkstra local arrays
+        const double INF = numeric_limits<double>::infinity();
+        vector<double> dist(gSize, INF);
+        vector<char> visited(gSize, 0);
+
+        using PQE = pair<double,int>;
+        priority_queue<PQE, vector<PQE>, greater<PQE>> pq;
+
+        dist[src] = 0.0;
+        pq.emplace(0.0, src);
+
+        int remaining = ANcount;
+
+        while (!pq.empty() && remaining > 0) {
+            auto [d,u] = pq.top(); pq.pop();
+            if (d != dist[u]) continue;
+            if (visited[u]) continue;
+            visited[u] = 1;
+
+            if (u >= 0 && u < gSize && isTarget[u]) {
+                rows[i].emplace(u, d);
+                --remaining;
+                if (remaining == 0) break;
+            }
+
+            // relax neighbors
+            for (const auto& vw : graph[u]) {
+                int v = vw.first;
+                double w = vw.second;
+                double nd = d + w;
+                if (nd < dist[v]) {
+                    dist[v] = nd;
+                    pq.emplace(nd, v);
+                }
+            }
+        } // end Dijkstra for source
+    } // end parallel for
+
+    // 5) merge rows into transitDistMap keyed by actual access node ids
+    for (int i = 0; i < ANcount; ++i) {
+        int src = accessList[i];
+        transitDistMap.emplace(src, std::move(rows[i]));
+    }
+    return transitDistMap;
+}
+
+
 double bidirectionalDijkstra_distance(const Graph& graph, const Graph& reverseGraph, int source, int target, vector<double>& dist_fwd, vector<double>& dist_bwd, vector<bool>& visited_fwd, vector<bool>& visited_bwd) {
     int n = graph.size();
     fill(dist_fwd.begin(), dist_fwd.end(), numeric_limits<double>::infinity());

@@ -23,11 +23,11 @@ struct Node {
     double longitude;
 };
 
-struct hash_pair{
+struct hash_pair {
     size_t operator()(const pair<int, int>& p) const {
         auto h1 = hash<int>{}(p.first);
         auto h2 = hash<int>{}(p.second);
-        return h1 ^ (h2 << 1); // or use boost::hash_combine
+        return h1 ^ (h2 << 1);
     }
 };
 
@@ -94,13 +94,11 @@ pair<int, int> getCell(double lat, double lon, double cellSize){
 }
 
 
-int getSeedFromCell(const pair<int, int>& cell,
-                    const unordered_map<int, Node>& nodeMap,
-                    const unordered_map<pair<int,int>, vector<int>, hash_pair>& cellToNodes){
+int getSeedFromCell(const pair<int, int>& cell, const unordered_map<int, Node>& nodeMap,
+        const unordered_map<pair<int,int>, vector<int>, hash_pair>& cellToNodes){
     const auto& nodes = cellToNodes.at(cell);
     if (nodes.empty()){return -1;}
 
-    //Compute geographic centroid
     double latSum = 0.0, lonSum = 0.0;
     for (int id : nodes){
         const Node& n = nodeMap.at(id);
@@ -110,12 +108,11 @@ int getSeedFromCell(const pair<int, int>& cell,
     double centerLat = latSum / nodes.size();
     double centerLon = lonSum / nodes.size();
 
-    //Compute nearest Node
     int bestNode = -1;
     double bestDist = numeric_limits<double>::infinity();
     for (int id : nodes){
         const Node& n = nodeMap.at(id);
-        double dLat = n.latitude - centerLat;           //TODO: change square distance to haversine distance
+        double dLat = n.latitude - centerLat;
         double dLon = n.longitude - centerLon;
         double dist = dLat*dLat + dLon*dLon;
         if (dist < bestDist){
@@ -136,12 +133,10 @@ unordered_map<int, vector<int>> dijkstraCollectPaths(int source, const Graph& gr
     vector<int> prev(n, -1);
     vector<bool> visited(n, false);
 
-    // Min-heap priority queue: (distance, node)
     priority_queue<pair<double, int>, vector<pair<double, int>>, greater<>> pq;
     dist[source] = 0.0;
     pq.emplace(0.0, source);
 
-    // Track remaining targets
     unordered_set<int> remaining = targets;
 
     while (!pq.empty() && !remaining.empty()) {
@@ -151,11 +146,9 @@ unordered_map<int, vector<int>> dijkstraCollectPaths(int source, const Graph& gr
         if (visited[u]) continue;
         visited[u] = true;
 
-        // If this node is a target, reconstruct its path
         if (remaining.count(u)) {
             remaining.erase(u);
 
-            // Reconstruct path from source → u
             vector<int> path;
             for (int curr = u; curr != -1; curr = prev[curr]) {
                 path.push_back(curr);
@@ -163,11 +156,9 @@ unordered_map<int, vector<int>> dijkstraCollectPaths(int source, const Graph& gr
             reverse(path.begin(), path.end());
             paths[u] = std::move(path);
 
-            // If all targets reached → stop early
             if (remaining.empty()) break;
         }
 
-        // Standard Dijkstra relaxation
         for (const auto& [v, w] : graph[u]) {
             double nd = d + w;
             if (nd < dist[v]) {
@@ -181,8 +172,8 @@ unordered_map<int, vector<int>> dijkstraCollectPaths(int source, const Graph& gr
 }
 
 
-unordered_set<int> getInnerBoundaryNodes(const vector<int>& cellNodes, const unordered_map<int, Node>& nodeMap, const pair<int, int>& cell, double cellSize, const Graph& graph) {
-    // Return nodes in a margin band within the cell
+unordered_set<int> getInnerBoundaryNodes(const vector<int>& cellNodes, const unordered_map<int, Node>& nodeMap, 
+        const pair<int, int>& cell, double cellSize, const Graph& graph){
     unordered_set<int> boundary;
     double latMin = cell.first * cellSize;
     double lonMin = cell.second * cellSize;
@@ -198,15 +189,6 @@ unordered_set<int> getInnerBoundaryNodes(const vector<int>& cellNodes, const uno
         if (node.latitude - latMin <= margin || latMax - node.latitude <= margin ||
             node.longitude - lonMin <= margin || lonMax - node.longitude <= margin) {
             boundary.emplace(nodeId);
-            //bool outside = false;
-            //Check if nodeId has at least one neighbor outside its own cell
-            /*for (const auto& [neighbor, dist] : connectedNodesList){
-                auto idN = nodeMap.find(neighbor);
-                if (idN == nodeMap.end()) continue;
-                auto nCell = getCell(idN->second.latitude, idN->second.longitude, cellSize);
-                if (nCell != cell){outside = true; break;}
-            }
-            if (outside) boundary.emplace(nodeId);*/
         }
     }
     return boundary;
@@ -214,14 +196,14 @@ unordered_set<int> getInnerBoundaryNodes(const vector<int>& cellNodes, const uno
 
 
 unordered_set<int> getOuterBoundaryNodes(const pair<int, int>& cell, const unordered_map<pair<int, int>, vector<int>, hash_pair>& cellToNodes, 
-                                         const unordered_map<int, Node>& nodeMap, double cellSize) {
+        const unordered_map<int, Node>& nodeMap, double cellSize){
     unordered_set<int> outerNodes;
     double eps = 1e-12;
     double margin = 0.2 * cellSize + eps;
 
     for (int di = -2; di <= 2; ++di) {
         for (int dj = -2; dj <= 2; ++dj) {
-            if (abs(di) <= 1 && abs(dj) <= 1) continue;  // skip inner 3×3 neighborhood
+            if (abs(di) <= 1 && abs(dj) <= 1) continue;
             pair<int, int> neighborCell = {cell.first + di, cell.second + dj};
             auto it = cellToNodes.find(neighborCell);
             if (it == cellToNodes.end()) continue;
@@ -230,24 +212,22 @@ unordered_set<int> getOuterBoundaryNodes(const pair<int, int>& cell, const unord
             double nLatMax = nLatMin + cellSize;
             double nLonMax = nLonMin + cellSize;
 
-            // For each candidate node, check if it is near the side facing the center cell
             for (int nodeId : it->second) {
                 const Node& node = nodeMap.at(nodeId);
                 bool nearFacingSide = false;
 
-                // if neighbor is above center (di = +2), nodes near its bottom side (toward center)
                 if (di > 0 && abs(di) == 2) {
                     if ((node.latitude - nLatMin) <= margin || (nLatMax - node.latitude) <= margin) {
                         nearFacingSide = true;
                     }
                 }
-                // if neighbor is below center (di = -2)
+
                 if (di < 0 && abs(di) == 2) {
                     if ((node.latitude - nLatMin) <= margin || (nLatMax - node.latitude) <= margin) {
                         nearFacingSide = true;
                     }
                 }
-                // horizontal facing checks (dj)
+
                 if (dj > 0 && abs(dj) == 2) {
                     if ((node.longitude - nLonMin) <= margin || (nLonMax - node.longitude) <= margin) {
                         nearFacingSide = true;
@@ -268,6 +248,7 @@ unordered_set<int> getOuterBoundaryNodes(const pair<int, int>& cell, const unord
 
 unordered_map<pair<int, int>, vector<int>, hash_pair> computeCellToNodes(const unordered_map<int, Node>& nodeMap, double cellSize){
     unordered_map<pair<int, int>, vector<int>, hash_pair> cellToNodes;
+
     for (const auto& [id, node] : nodeMap) {
         auto cell = getCell(node.latitude, node.longitude, cellSize);
         cellToNodes[cell].push_back(id);
@@ -280,7 +261,6 @@ unordered_map<pair<int, int>, vector<int>, hash_pair> accessNodesPerCell(const G
             double cellSize, unordered_map<pair<int, int>, vector<int>, hash_pair> cellToNodes){
     unordered_map<pair<int, int>, vector<int>, hash_pair> cellAccessNodes;
 
-    //Create vector of cells for openMP parallelizatino
     vector<pair<pair<int,int>, vector<int>>> cellList;
     cellList.reserve(cellToNodes.size());
     for (const auto &kv : cellToNodes){
@@ -309,11 +289,7 @@ unordered_map<pair<int, int>, vector<int>, hash_pair> accessNodesPerCell(const G
                 }
             }
         }
-        /*if (currentAccessNodes.size() < 3){
-            cout << "[DEBUG] Cell (" << cell.first << "," << cell.second << ")"
-            << " -> Nodes: " << nodesInCell.size()
-            << ", AccessNodes: " << currentAccessNodes.size() << endl;
-        }  */
+
        #pragma omp critical
        {
         cellAccessNodes.emplace(cell, vector<int>(currentAccessNodes.begin(), currentAccessNodes.end()));
@@ -326,6 +302,7 @@ unordered_map<pair<int, int>, vector<int>, hash_pair> accessNodesPerCell(const G
 Graph reverseGraph(const Graph& graph) {
     int n = graph.size();
     Graph rev(n);
+
     for (int u = 0; u < n; ++u) {
         for (auto [v, w] : graph[u]) {
             rev[v].emplace_back(u, w);
@@ -338,10 +315,8 @@ Graph reverseGraph(const Graph& graph) {
 unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>>, hash_pair>distancePerCell(const Graph& graph, const Graph& rGraph,
         const unordered_map<pair<int,int>, vector<int>, hash_pair>& cellToNodes, const unordered_map<pair<int,int>, vector<int>, hash_pair>& cellAccessNodes){
     const int gSize = (int)graph.size();
-    
     unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>>, hash_pair> result;
-
-    //Create vector of cells for openMP parallelizatino    
+   
     vector<pair<pair<int,int>, vector<int>>> cellList;
     cellList.reserve(cellToNodes.size());
     for (const auto& kv : cellToNodes){
@@ -354,7 +329,7 @@ unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>>, hash_
         unordered_set<int> nodesInCell(cellList[i].second.begin(), cellList[i].second.end());
         unordered_map<int, vector<pair<int,double>>> perCellMap;
         auto currentAN = cellAccessNodes.find(currentCell);
-        //if no AN for this cell, just place empty map
+
         if (currentAN == cellAccessNodes.end() || currentAN->second.empty()){
             #pragma omp critical
             {
@@ -365,9 +340,7 @@ unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>>, hash_
         const vector<int> accessList = currentAN->second;
         size_t numNodesInCell = nodesInCell.size();
 
-        //For each AN run Dijkstra on revGraph until all Nodes in Cell were found
         for (int a : accessList) {
-            // standard Dijkstra arrays
             const double INF = numeric_limits<double>::infinity();
             vector<double> dist(gSize, INF);
             vector<char> visited(gSize, 0);
@@ -386,14 +359,12 @@ unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>>, hash_
                 if (visited[u]) continue;
                 visited[u] = 1;
 
-                // If u is a node in this cell, record dist[u] as distance from u->a in original graph
                 if (nodesInCell.find(u) != nodesInCell.end()) {
                     perCellMap[u].emplace_back(a, d);
                     ++settled_count;
                     if (settled_count >= numNodesInCell) break;
                 }
 
-                // relax neighbors in revGraph (edges u -> v in revGraph correspond to v -> u in original)
                 for (const auto& vw : rGraph[u]) {
                     int v = vw.first;
                     double w = vw.second;
@@ -403,8 +374,8 @@ unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>>, hash_
                         pq.emplace(nd, v);
                     }
                 }
-            } // end single-source Dijkstra from access a
-        } // end for each access
+            }
+        }
 
         #pragma omp critical
         {
@@ -419,7 +390,6 @@ unordered_map<int, unordered_map<int,double>> distanceBetweenCells(const Graph& 
     const int gSize = (int)graph.size();
     unordered_map<int, unordered_map<int,double>> transitDistMap;
 
-    // 1) collect unique access node IDs into a vector (indexable)
     unordered_set<int> accessNodeSet;
     accessNodeSet.reserve(1024);
     for (const auto& kv : cellAccessNodes) {
@@ -433,22 +403,18 @@ unordered_map<int, unordered_map<int,double>> distanceBetweenCells(const Graph& 
     const int ANcount = (int)accessList.size();
     if (ANcount == 0) return transitDistMap;
 
-    // 2) prepare fast membership lookup (dense vector) for targets
     vector<char> isTarget(gSize, 0);
     for (int id : accessList) {
         if (id >= 0 && id < gSize) isTarget[id] = 1;
     }
 
-    // 3) per-source result rows (indexed by source index i)
     vector<unordered_map<int,double>> rows;
     rows.resize(ANcount);
 
-    // 4) parallel loop over sources (index-based)
     #pragma omp parallel for schedule(dynamic)
     for (int i = 0; i < ANcount; ++i) {
         int src = accessList[i];
 
-        // Dijkstra local arrays
         const double INF = numeric_limits<double>::infinity();
         vector<double> dist(gSize, INF);
         vector<char> visited(gSize, 0);
@@ -473,7 +439,6 @@ unordered_map<int, unordered_map<int,double>> distanceBetweenCells(const Graph& 
                 if (remaining == 0) break;
             }
 
-            // relax neighbors
             for (const auto& vw : graph[u]) {
                 int v = vw.first;
                 double w = vw.second;
@@ -483,10 +448,9 @@ unordered_map<int, unordered_map<int,double>> distanceBetweenCells(const Graph& 
                     pq.emplace(nd, v);
                 }
             }
-        } // end Dijkstra for source
-    } // end parallel for
+        }
+    }
 
-    // 5) merge rows into transitDistMap keyed by actual access node ids
     for (int i = 0; i < ANcount; ++i) {
         int src = accessList[i];
         transitDistMap.emplace(src, std::move(rows[i]));
@@ -504,8 +468,7 @@ void saveDistancePerCell(
         return;
     }
 
-    // Header
-    const char magic[4] = {'D','P','C','1'}; // Distance Per Cell v1
+    const char magic[4] = {'D','P','C','1'};
     out.write(magic, 4);
     uint32_t version = 1;
     out.write(reinterpret_cast<const char*>(&version), sizeof(version));
@@ -539,7 +502,6 @@ void saveDistancePerCell(
             }
         }
     }
-
     out.close();
 }
 
@@ -554,7 +516,7 @@ void saveDistanceBetweenCells(
         return;
     }
 
-    const char magic[4] = {'D','B','C','1'}; // Dist Between Cells v1
+    const char magic[4] = {'D','B','C','1'};
     out.write(magic, 4);
     uint32_t version = 1;
     out.write(reinterpret_cast<const char*>(&version), sizeof(version));
@@ -575,7 +537,6 @@ void saveDistanceBetweenCells(
             out.write(reinterpret_cast<const char*>(&dist), sizeof(dist));
         }
     }
-
     out.close();
 }
 
@@ -601,22 +562,6 @@ int main(int argc, char* argv[]) {
     cout << "Finished computing cellToNodes. Starting computation of Access Nodes per Cell." << &endl;
 
     unordered_map<pair<int, int>, vector<int>, hash_pair> accessMap = accessNodesPerCell(graph, nodeMap, cellSize, cellToNodes);
-    // Print the count of keys for each value
-    int lowest = 99999;
-    int highest = 0;
-    int total = 0;
-    for (const auto& pair : accessMap) {
-        const auto& key_pair = pair.first;
-        const auto& value_set = pair.second;
-        
-        if (value_set.size() < lowest) lowest = value_set.size();
-        if (value_set.size() > highest) highest = value_set.size();
-        total += value_set.size();
-    }
-    double avg = total / accessMap.size();
-    cout << "Total count of key-value pairs in the map: " << accessMap.size() << endl;
-    cout << "Average number of AccessNodes per Cell: " << avg << endl;
-    cout << "Highest number of AccessNodes per Cell: " << highest << " and lowest: " << lowest << endl;
 
     cout << "Finished computing access nodes per Cell. Starting computation of per Cell distances." << &endl;
     auto distancesPerCell = distancePerCell(graph, rGraph, cellToNodes, accessMap);

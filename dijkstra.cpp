@@ -31,7 +31,7 @@ struct hash_pair{
     size_t operator()(const pair<int, int>& p) const {
         auto h1 = hash<int>{}(p.first);
         auto h2 = hash<int>{}(p.second);
-        return h1 ^ (h2 << 1); // or use boost::hash_combine
+        return h1 ^ (h2 << 1); 
     }
 };
 
@@ -137,7 +137,6 @@ bool dijkstra_early_exit(int source, int target, const vector<vector<pair<int, d
         auto [dist_u, u] = pq.top();
         pq.pop();
 
-        //Stops when the shortest path to target is found
         if (u == target) return true;
 
         if (dist_u > distances[u]) continue;
@@ -183,10 +182,9 @@ bool bidirectionalDijkstra(const Graph& graph, const Graph& reverseGraph, int so
     pq_fwd.emplace(0.0, source);
     pq_bwd.emplace(0.0, target);
 
-    double mu = numeric_limits<double>::infinity(); // Best path found so far
+    double mu = numeric_limits<double>::infinity();
 
     while (!pq_fwd.empty() || !pq_bwd.empty()) {
-        // Forward step
         if (!pq_fwd.empty()) {
             auto [dist_u, u] = pq_fwd.top(); pq_fwd.pop();
             if (dist_u > dist_fwd[u]) continue;
@@ -204,7 +202,6 @@ bool bidirectionalDijkstra(const Graph& graph, const Graph& reverseGraph, int so
             }
         }
 
-        // Backward step
         if (!pq_bwd.empty()) {
             auto [dist_u, u] = pq_bwd.top(); pq_bwd.pop();
             if (dist_u > dist_bwd[u]) continue;
@@ -222,14 +219,13 @@ bool bidirectionalDijkstra(const Graph& graph, const Graph& reverseGraph, int so
             }
         }
 
-        // Termination condition
         int top_fwd = pq_fwd.empty() ? -1 : pq_fwd.top().second;
         int top_bwd = pq_bwd.empty() ? -1 : pq_bwd.top().second;
         double fwd_min = top_fwd != -1 ? dist_fwd[top_fwd] : numeric_limits<double>::infinity();
         double bwd_min = top_bwd != -1 ? dist_bwd[top_bwd] : numeric_limits<double>::infinity();
 
         if (fwd_min + bwd_min >= mu) {
-            return mu < numeric_limits<double>::infinity(); // Found path
+            return mu < numeric_limits<double>::infinity();
         }
     }
     return false;
@@ -252,16 +248,14 @@ double computeRouteUsingPrecomputed(int source, int target, const unordered_map<
     const unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>>, hash_pair>& distancePerCell,
     const unordered_map<int, unordered_map<int,double>>& distancesBetweenCells){
 
-    // 1) Get source and target cells
     auto sourceCell = getCell(nodeMap.at(source).latitude, nodeMap.at(source).longitude, 3.0);
     auto targetCell = getCell(nodeMap.at(target).latitude, nodeMap.at(target).longitude, 3.0);
 
-    // 2) Lookup per-cell distances for source and target
     auto itSrcCell = distancePerCell.find(sourceCell);
     auto itTgtCell = distancePerCell.find(targetCell);
 
     if (itSrcCell == distancePerCell.end() || itTgtCell == distancePerCell.end()) {
-        return -1.0; // No data
+        return -1.0;
     }
 
     const auto& srcNodeMap = itSrcCell->second;
@@ -271,13 +265,12 @@ double computeRouteUsingPrecomputed(int source, int target, const unordered_map<
     auto itTgt = tgtNodeMap.find(target);
 
     if (itSrc == srcNodeMap.end() || itTgt == tgtNodeMap.end()) {
-        return -1.0; // Missing local distances
+        return -1.0;
     }
 
-    const auto& sourceANs = itSrc->second;  // vector<pair<int,double>>
+    const auto& sourceANs = itSrc->second;
     const auto& targetANs = itTgt->second;
 
-    // 3) Try all combinations of source AN and target AN
     double bestDistance = numeric_limits<double>::infinity();
     for (const auto& [sAN, distSrcAN] : sourceANs) {
         auto itSRow = distancesBetweenCells.find(sAN);
@@ -298,7 +291,6 @@ double computeRouteUsingPrecomputed(int source, int target, const unordered_map<
 }
 
 
-// Reader
 unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>>, hash_pair>loadDistancePerCellBinary(const string& filename){
     unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>>, hash_pair> distancePerCell;
 
@@ -308,7 +300,6 @@ unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>>, hash_
         return distancePerCell;
     }
 
-    // Read and validate header
     char magic[4];
     in.read(magic, 4);
     if (!in || magic[0] != 'D' || magic[1] != 'P' || magic[2] != 'C' || magic[3] != '1') {
@@ -319,7 +310,6 @@ unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>>, hash_
     uint32_t version = 0;
     in.read(reinterpret_cast<char*>(&version), sizeof(version));
     if (!in) { cerr << "loadDistancePerCellBinary: header read error\n"; return distancePerCell; }
-    // currently only version 1 supported; you could branch on version
 
     uint32_t numCells = 0;
     in.read(reinterpret_cast<char*>(&numCells), sizeof(numCells));
@@ -354,10 +344,8 @@ unordered_map<pair<int,int>, unordered_map<int, vector<pair<int,double>>>, hash_
             }
             nodeMap.emplace(static_cast<int>(nodeID), std::move(vec));
         }
-
         distancePerCell.emplace(make_pair(static_cast<int>(cellLat), static_cast<int>(cellLon)), std::move(nodeMap));
     }
-
     in.close();
     return distancePerCell;
 }
@@ -400,7 +388,6 @@ unordered_map<int, unordered_map<int,double>> loadDistanceBetweenCellsBinary(con
         }
         distanceBetweenCells.emplace(static_cast<int>(src), std::move(row));
     }
-
     in.close();
     return distanceBetweenCells;
 }
@@ -445,13 +432,6 @@ int main(int argc, char* argv[]){
         auto stop = chrono::high_resolution_clock::now();
         auto duration = chrono::duration_cast<chrono::milliseconds>(stop - start);
 
-        /*if (dist < 0) {
-            cout << "Route between source node " << source << " and target node " << target << " has not been found!" << endl;
-        } else {
-            total_duration += duration;
-            number++;
-        }*/
-        
         if (found == false){
             cout << "Route between source node " << source << " and target node " << target << " has not been found!" << endl;
         }
@@ -464,6 +444,5 @@ int main(int argc, char* argv[]){
     }
 
     cout << "Execution time: " << (total_duration/100).count() << " milliseconds" << endl;
-
     return 0;
 }

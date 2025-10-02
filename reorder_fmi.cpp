@@ -80,10 +80,9 @@ pair<unordered_map<int, Node>, vector<vector<pair<int, double>>>> parseFMIFile(c
 }
 
 
-// Z-order (Morton) encoding
 uint64_t computeZOrder(double lat, double lon) {
     auto scale = [](double x) -> uint32_t {
-        return static_cast<uint32_t>((x + 90.0) * 10000); // map lat [-90,90], lon [-180,180]
+        return static_cast<uint32_t>((x + 90.0) * 10000);
     };
 
     uint32_t x = scale(lon);
@@ -100,14 +99,11 @@ uint64_t computeZOrder(double lat, double lon) {
     return (static_cast<uint64_t>(part1by1(y)) << 1) | part1by1(x);
 }
 
-// BFS renumbering from a random start node
-unordered_map<int, int> renumberWithBFS(const unordered_map<int, Node>& nodeMap,
-                                        const vector<vector<pair<int, double>>>& adjList) {
+unordered_map<int, int> renumberWithBFS(const unordered_map<int, Node>& nodeMap, const vector<vector<pair<int, double>>>& adjList) {
     unordered_map<int, bool> visited;
     unordered_map<int, int> newIDs;
     queue<int> q;
 
-    // random start
     vector<int> ids;
     for (const auto& [id, _] : nodeMap) ids.push_back(id);
     random_device rd;
@@ -136,8 +132,7 @@ unordered_map<int, int> renumberWithBFS(const unordered_map<int, Node>& nodeMap,
     return newIDs;
 }
 
-unordered_map<int, int> renumberSpatialThenBFS(const unordered_map<int, Node>& nodeMap,
-                                               const vector<vector<pair<int, double>>>& adjList) {
+unordered_map<int, int> renumberSpatialThenBFS(const unordered_map<int, Node>& nodeMap, const vector<vector<pair<int, double>>>& adjList) {
     vector<pair<uint64_t, int>> zOrderList;
     for (const auto& [id, node] : nodeMap)
         zOrderList.emplace_back(computeZOrder(node.latitude, node.longitude), id);
@@ -179,10 +174,7 @@ unordered_map<int, int> renumberSpatialThenBFS(const unordered_map<int, Node>& n
 }
 
 
-// Apply renumbering and write to new FMI file
-void writeRenumberedFMI(const string& outputPath,
-                        const unordered_map<int, int>& idMap,
-                        const unordered_map<int, Node>& nodeMap,
+void writeRenumberedFMI(const string& outputPath, const unordered_map<int, int>& idMap, const unordered_map<int, Node>& nodeMap,
                         const vector<vector<pair<int, double>>>& adjList) {
     ofstream out(outputPath);
     if (!out.is_open()) {
@@ -198,11 +190,10 @@ void writeRenumberedFMI(const string& outputPath,
         edgeCount += neighbors.size();
     out << edgeCount << "\n";
 
-    // Write nodes in new ID order
     map<int, Node> newNodes;
     for (const auto& [oldId, node] : nodeMap) {
         auto it = idMap.find(oldId);
-        if (it == idMap.end()) continue;  // Skip unvisited/renumbered nodes
+        if (it == idMap.end()) continue;
 
         int newId = it->second;
         newNodes[newId] = Node{newId, node.latitude, node.longitude};
@@ -211,7 +202,6 @@ void writeRenumberedFMI(const string& outputPath,
     for (const auto& [newId, node] : newNodes)
         out << newId << " " << node.latitude << " " << node.longitude << "\n";
 
-    // Write edges
     for (size_t oldU = 0; oldU < adjList.size(); ++oldU) {
         if (idMap.find(static_cast<int>(oldU)) == idMap.end()) continue;
 
@@ -223,18 +213,12 @@ void writeRenumberedFMI(const string& outputPath,
             }
         }
     }
-
     out.close();
 }
 
 
 int main(){
-    auto [nodeMap, adjList] = parseFMIFile("graph_output_fixed.fmi");
-
-    // Choose one renumbering method
-    //unordered_map<int, int> idMap = renumberWithBFS(nodeMap, adjList);
-    // or
-    auto idMap = renumberSpatialThenBFS(nodeMap, adjList);
-
-    writeRenumberedFMI("renumbered_z.fmi", idMap, nodeMap, adjList);
+    auto [nodeMap, adjList] = parseFMIFile("subgraph_caribbean.fmi");
+    unordered_map<int, int> idMap = renumberWithBFS(nodeMap, adjList);
+    writeRenumberedFMI("renumbered_caribbean.fmi", idMap, nodeMap, adjList);
 }
